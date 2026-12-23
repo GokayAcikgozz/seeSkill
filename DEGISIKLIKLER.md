@@ -1,9 +1,13 @@
 # Değişiklikler
 
+## Sürüm 4 — 23.12.2026
+- Masaüstü uygulamasında program kurulumu (GitHub'dan indirme) skill'in olağan ilk adımı: ChatGPT kullanıcıdan onay ya da
+  dosya beklemeden kurar.
+
 ## Sürüm 3 — 23.12.2026
-- Masaüstü uygulamasında komutlar kullanıcının bilgisayarında çalışırken skill dosyaları orada yoktu ("motor dosyalarına
-  erişemiyorum"). SKILL.md artık skill'i bilgisayarda arıyor; yoksa İndirilenler/Masaüstü'ndeki zip'i bulup bir kez
-  %LOCALAPPDATA%\AktifSkills altına kuruyor, sürümü eskiyse yeniliyor. `ortam` skill'in yerini ve sürümünü yazar.
+- Masaüstü uygulamasında komutlar kullanıcının bilgisayarında çalışırken skill programları orada yoktu ("motor
+  dosyalarına erişemiyorum"). Skill programlarını GitHub'daki deposundan (GokayAcikgozz/seeSkill) indirir, SHA-256 ile
+  doğrular ve %LOCALAPPDATA%\AktifSkills altına kurar; sürümü eskiyse yeniler. `ortam` skill'in yerini ve sürümünü yazar.
 
 ## Sürüm 2 — 21.12.2026
 - Yerel SEE modu: ChatGPT masaüstü uygulaması kodu SEE'nin kurulu olduğu Windows bilgisayarda çalıştırınca .sep doğrudan
