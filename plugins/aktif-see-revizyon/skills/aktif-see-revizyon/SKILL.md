@@ -18,38 +18,85 @@ Kullanıcıyla her zaman **Türkçe** konuş. Müşteriye cevaplar (`cevap_en`) 
 
 Skill sürümü: **5**
 
-## Önce: hangi moddasın?
+## Önce: `see_` araçların var mı?
+
+Araç listende **`see_hazirla`, `see_uygula`, `see_ortam`** ... (Aktif SEE eklentisinin araçları; liste kısaltılmışsa araç
+aramasıyla "see_hazirla" ara) varsa işi **baştan sona yalnız bu araçlarla** yap. SEE'yi arka planda onlar sürer: kabuk
+komutu, program indirme, izin seçeneği ya da "Ask for approval" gerekmez; aşağıdaki "hangi moddasın", "sandbox" ve "Skill
+dosyaları bilgisayarda" bölümlerini atla. Uygulama bir araç için kullanıcıya onay sorabilir; bu normaldir.
+
+| Bu belgede geçen komut | Araç |
+|---|---|
+| `ortam`, `ortam --kur` | `see_ortam`, `paketleri_kur: true` |
+| `hazirla --sep PROJE [--pdf ...] [--not ...]` | `see_hazirla` (`proje`, `notlu_pdf`, `notlar`), sonra bitene kadar `see_is_durumu` |
+| `notlar/notN.txt` ve görüntüleri | `see_not` |
+| `sayfa --sayfa N [--bolge] [--yeni]` | `see_sayfa` (görüntü aracın cevabında gelir) |
+| `liste`, `tarif` (ve plan-bicimi.md) | `see_liste`, `see_tarif` |
+| `uygula --plan plan.json` | `see_uygula` (`plan` nesnesini doğrudan ver), sonra bitene kadar `see_is_durumu` |
+| `ogren --kural` | `see_ogren` |
+
+Kullanıcı bir klasör verdiyse `proje` olarak klasörü ver; içinde tek .sep varsa araç onu bulur. Müşteri PDF'i ya da ayrı
+not olmasa da kullanıcının mesajındaki istek bir nottur: `notlar`a yaz ve işe başla. Araç "KISITLI" derse ya da hata
+verirse hatanın metnini kullanıcıya aynen söyle.
+
+## Araç yoksa: hangi moddasın?
 
 İlk iş `python <skill klasörü>/scripts/seerev.py ortam` çalıştır (Python yoksa aşağıdaki "Python yoksa"). Komutlar
 bilgisayarda değil de bulutta çalışıyorsa skill klasörü zaten oradadır. Masaüstü uygulamasında, komutlar kullanıcının
-Windows bilgisayarında çalışıyorsa önce aşağıdaki "Skill dosyaları bilgisayarda" adımını uygula.
+Windows bilgisayarında çalışıyorsa önce aşağıdaki iki bölümü sırayla uygula: "Masaüstünde komutlar sandbox dışında
+çalışır", "Skill dosyaları bilgisayarda".
+
+### Masaüstünde komutlar sandbox dışında çalışır (önce bunu oku)
+
+Masaüstü uygulamasının korumalı çalışma ortamı (sandbox) bu skill'in işini **her zaman** engeller: internet kapalıdır
+(`127.0.0.1:9` bağlantı hatası), kayıt defterine yazılamaz (`WinError 5`), SEE'ye bağlanılamaz (`Permission denied
+AktifSeeKopru`). Bunlar bilgisayarın ya da skill'in arızası değildir; Python'u, SEE'yi ya da eklentiyi yeniden kurmak
+çözmez. Bu yüzden:
+
+- Aşağıdaki kurulum komutunu ve **bütün `seerev.py` komutlarını** (`ortam` dahil) **ilk seferden itibaren** sandbox
+  dışında çalıştırma isteğiyle gönder: komut aracında `sandbox_permissions: "require_escalated"` ve kısa bir
+  `justification` (ör. "SEE Electrical'ı arka planda çalıştırıp projeyi revize etmek için"). Alanların adı farklıysa
+  aracın yükseltilmiş izin seçeneğini kullan. Önce sandbox'ta deneme.
+- Uygulama kullanıcıya onay sorar; onay gelince devam et. Onayı sohbette ayrıca sorma, izin verilmeden de çalıştırmaya
+  ya da engeli başka yoldan aşmaya çalışma.
+- Yukarıdaki hatalardan biri çıkarsa komut sandbox'ta çalışmıştır: **rapor yazıp durma**, aynı komutu bir kez sandbox
+  dışında çalıştırma isteğiyle yeniden gönder.
+- İzin isteği reddedilirse ya da hiç sorulamıyorsa dur ve kullanıcıya yalnız şunu söyle: "Bu iş için Aktif SEE Revizyon
+  eklentisinin kurulu olması gerekiyor (Eklentiler bölümünden kurulur). Kurulduktan sonra uygulamayı kapatıp açın ve
+  yeni bir sohbette deneyin."
 
 ### Skill dosyaları bilgisayarda (masaüstü uygulaması)
 
-ChatGPT bu talimatları sana verir ama skill'in programları (`scripts/`, `references/`, "SEE revizyon motoru") bulutta
-durur; komutlar kullanıcının bilgisayarında çalışırken orada yoktur. Bunları kurmak **skill'in olağan ilk adımıdır**:
-kullanıcıya açıklama yapıp onay bekleme, dosya da isteme; aşağıdaki komutu hemen çalıştır ve işe devam et. (Kaynak
-skill'in kendi deposudur; indirilen dosya parmak iziyle doğrulanır.) Yalnız çalışma ortamı (sandbox) internet erişimini
-engellerse bu komut için izin iste.
+Skill iki yoldan gelir. **Eklenti (plugin)** olarak kuruluysa programlar (`scripts/`, `references/`) bu SKILL.md'nin
+yanındadır. Tek başına yüklenmiş skill'de ise programlar bilgisayarda yoktur; aşağıdaki komut onları skill'in kendi
+GitHub deposundan indirip parmak iziyle doğrular. Bu, skill'in olağan ilk adımıdır: açıklama yapıp onay bekleme, dosya
+isteme; komutu yukarıdaki gibi sandbox dışında çalıştırma isteğiyle gönder ve işe devam et.
 
-1. Sana gösterilen skill klasörü yolu bu bilgisayarda varsa (`Test-Path`) onu kullan.
-2. Yoksa şu PowerShell komutunu çalıştır. Kurulu kopya yoksa ya da eskiyse programları skill'in GitHub deposundan
-   indirir, parmak izini (SHA-256) doğrular ve `%LOCALAPPDATA%\AktifSkills` altına kurar; güncelse hiçbir şey indirmez:
+1. Komuttaki `$yerel` değerine bu SKILL.md'nin bulunduğu klasörün tam yolunu yaz; bilmiyorsan olduğu gibi bırak.
+   Çalışma klasöründe, `work`/`outputs` içinde, İndirilenler'de ya da başka yerde duran kopyalar ve zip'ler (ör. `...-s3`)
+   eski sürümdür: arama, açma, çalıştırma. Kurulum başarısız olursa eskisine dönme, hatanın kendisini gider.
+2. Her sohbette önce şu PowerShell komutunu çalıştır. Programlar SKILL.md'nin yanındaysa onları kullanır; değilse ve
+   kurulu kopya yoksa ya da eskiyse indirir, parmak izini (SHA-256) doğrular ve `%LOCALAPPDATA%\AktifSkills` altına kurar:
    ```powershell
+   $yerel = "<bu SKILL.md'nin klasoru>"
    $ad = "aktif-see-revizyon"; $gerek = 5; $yer = "$env:LOCALAPPDATA\AktifSkills"; $k = "$yer\$ad"
-   $url = "{{YEREL_URL}}"; $iz = "{{YEREL_SHA256}}"
-   function Get-SkillSurum($d) { try { [int]((Get-Content "$d\SURUM" -ErrorAction Stop) -split ' ')[0] } catch { 0 } }
-   if ((Get-SkillSurum $k) -lt $gerek) {
+   $url = "https://github.com/GokayAcikgozz/seeSkill/releases/download/s5/aktif-see-revizyon-s5.zip"; $iz = "F17F8BB45F15B5EFF5154F9F0FA0F1EBAFFA574EBB8C92C3E2061813FFA80366"
+   try { [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software", $true).Close(); $kisitli = $false } catch { $kisitli = $true }
+   if ($kisitli -or "$env:HTTPS_PROXY" -match "127\.0\.0\.1:9/?$") { throw "KISITLI ORTAM: bu komut sandbox icinde calisti. Ayni komutu sandbox disinda (require_escalated) yeniden gonder." }
+   function Get-SkillSurum($d) { try { [int]((Get-Content -LiteralPath "$d\SURUM" -ErrorAction Stop) -split ' ')[0] } catch { 0 } }
+   if ((Get-SkillSurum $yerel) -ge $gerek -and (Test-Path -LiteralPath "$yerel\scripts\seerev.py")) { $k = $yerel }
+   elseif ((Get-SkillSurum $k) -lt $gerek) {
      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
      New-Item -ItemType Directory -Force $yer | Out-Null; $zip = "$yer\$ad-indirilen.zip"
      Invoke-WebRequest $url -OutFile $zip -UseBasicParsing
      if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $iz) { Remove-Item $zip; throw "Parmak izi tutmadi, kurulmadi." }
      Remove-Item $k -Recurse -Force -ErrorAction SilentlyContinue
      Expand-Archive -LiteralPath $zip -DestinationPath $yer -Force; Remove-Item $zip }
-   "SKILL: $k (surum $(Get-SkillSurum $k))"
+   "SKILL: $k (surum $(Get-SkillSurum $k), talimat 5.4)"
    ```
-   Çıktıdaki klasör `<skill klasörü>`dür. İndirme internet ister; çalışma ortamı (sandbox) engellerse bu komut için
-   izin iste. Parmak izi tutmazsa dosyayı kullanma, kullanıcıya söyle (skill yöneticisine iletilmeli).
+   Çıktıdaki klasör `<skill klasörü>`dür. "KISITLI ORTAM" çıkarsa komutu sandbox dışında yeniden gönder. Bu satırı
+   (`SKILL: ... surum ..., talimat ...`) kullanıcıya aynen göster. Parmak izi tutmazsa dosyayı kullanma, kullanıcıya
+   söyle (skill yöneticisine iletilmeli).
 3. Sürüm `$gerek`'ten küçük kaldıysa (bu bilgisayarda geliştirilmiş sürüm başka yerde yoksa) indirilen sürümle devam et
    ve kullanıcıya skill yöneticisine haber vermesini söyle.
 
@@ -71,9 +118,8 @@ dışa aktarımını ve PDF'i iste.
 - **Python paketleri:** `ortam --kur` (numpy, ezdxf, pymupdf, pillow, xlrd, xlwt; pip, internet gerekir).
 - **SEE eklentisi:** ilk `hazirla --sep`/`uygula`'da kendiliğinden derlenip yalnız bu kullanıcı için kaydedilir (yönetici
   izni gerekmez). Bu sırada SEE kapalı olmalı.
-- **İzinler:** yerel modun SEE adımları (SEE'yi başlatmak, eklenti kaydı, SEE pencerelerine mesaj, Open Data ayarları)
-  korumalı çalışma ortamında (sandbox) engellenebilir. `hazirla --sep`, `uygula` ve `ortam --kur` için gerekirse **yükseltilmiş
-  izinle / sandbox dışında** çalıştırma onayı iste ve neden gerektiğini bir cümleyle söyle.
+- **İzinler:** bütün `seerev.py` komutları sandbox dışında çalışır (yukarıdaki bölüm). `ortam`ın "YEREL SEE MODU HAZIR"
+  demesi yalnız programların kurulu olduğunu gösterir; sandbox içinde de çıkar, SEE'nin sürülebildiğini kanıtlamaz.
 - Çalışırken SEE arka planda gizli açılır; kullanıcı o sırada SEE'de kaydedilmemiş bir işle çalışmasın (SEE açıksa
   `ortam` uyarır).
 

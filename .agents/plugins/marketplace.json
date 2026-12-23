@@ -1,0 +1,20 @@
+{
+  "name": "aktif-skills",
+  "interface": {
+    "displayName": "Aktif Skills"
+  },
+  "plugins": [
+    {
+      "name": "aktif-see-revizyon",
+      "source": {
+        "source": "local",
+        "path": "./plugins/aktif-see-revizyon"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

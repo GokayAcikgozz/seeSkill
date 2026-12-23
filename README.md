@@ -1,15 +1,17 @@
-# aktif-see-revizyon
+# Aktif Skills
 
-SEE Electrical revizyon skill'inin (ChatGPT) programları.
+ChatGPT / Codex eklenti (plugin) deposu.
 
-ChatGPT masaüstü uygulaması skill'in talimatlarını kullanır ama programlarını kullanıcının bilgisayarına koymaz. Skill bu
-yüzden programları, gerektiğinde bu deponun **Releases** bölümündeki `aktif-see-revizyon-s<N>.zip` dosyasından kendisi
-indirir, SHA-256 parmak izini doğrular ve `%LOCALAPPDATA%\AktifSkills` altına kurar. Kullanıcının bir şey yapması
-gerekmez.
+- `.agents/plugins/marketplace.json`: eklenti listesi.
+- `plugins/aktif-see-revizyon/`: SEE Electrical şema projelerini müşteri notlarına göre revize eden skill ve programları.
+  Sürüm geçmişi: `plugins/aktif-see-revizyon/skills/aktif-see-revizyon/DEGISIKLIKLER.md`.
 
-- `SKILL.md`: ChatGPT'ye yüklenen talimatlar (yüklenen sürümde indirme adresi ve parmak izi doludur).
-- `scripts/seerev.py`: araç; `scripts/seeyerel/`: SEE'yi süren yerel motor; `scripts/seemotor/`: dosya işleri;
-  `scripts/see_eklenti/`: SEE eklentisinin kaynağı (ilk çalıştırmada bilgisayarda derlenir).
-- Python paketleri (numpy, ezdxf, pymupdf, pillow, xlrd, xlwt) bilgisayara `seerev.py ortam --kur` ile kurulur.
+**Yerel araç sunucusu:** eklenti, ChatGPT masaüstü uygulamasının başlattığı bir MCP sunucusu (`mcp/sunucu.py`) içerir.
+Kullanıcının kendi yetkisiyle, komutların kısıtlı ortamının (sandbox) dışında çalışır; yalnız SEE revizyon işlemlerini
+sunar, genel komut çalıştırma aracı yoktur. Python 3 ve SEE Electrical bilgisayarda kurulu olmalıdır.
 
-Sürüm geçmişi: `DEGISIKLIKLER.md`.
+**Çalışma alanına ekleme (yönetici):** ChatGPT'de Admin > Plugins > Add > Import marketplace, kaynak olarak bu deponun
+adresi. Yeni sürümler günlük eşitlemeyle ya da "Sync now" ile gelir.
+
+**Releases** bölümündeki `aktif-see-revizyon-s<N>.zip` dosyaları, skill eklenti olarak değil tek başına yüklendiğinde
+kullanılır. Yayınlanmış dosyalar değiştirilmez: yüklü skill'ler onları SHA-256 parmak iziyle doğrular.

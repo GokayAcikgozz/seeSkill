@@ -1,0 +1,12 @@
+{
+  "name": "aktif-see-revizyon",
+  "version": "5.4.0",
+  "description": "SEE Electrical sekonder/kumanda şema projelerini müşteri notlarına göre revize eder.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Aktif SEE Revizyon",
+    "shortDescription": "SEE Electrical sekonder/kumanda şema projelerini müşteri notlarına göre revize eder.",
+    "category": "Productivity"
+  }
+}
