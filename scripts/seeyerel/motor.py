@@ -269,6 +269,10 @@ class SeeMotoru:
                     raise SeeHatasi("SEE Electrical açık değil.") from None
                 self._see_baslat(sure)
                 self._acilis_pencereleri()
+            elif isinstance(e, see_kopru.SeeKopruIzin):
+                raise SeeHatasi("Açık SEE'deki Aktif eklentisi eski sürüm: bu çalışma ortamının (sandbox) SEE'ye "
+                                "yazmasına izin vermiyor. SEE'yi kapatın (kaydedilmemiş işiniz varsa önce kaydedin); "
+                                "program SEE'yi kendisi açıp eklentiyi günceller.") from None
             elif isinstance(e, see_kopru.SeeKopruMesgul):
                 raise SeeHatasi("SEE cevap vermiyor: SEE'de cevap bekleyen bir pencere var"
                                 + (f" (“{' / '.join(acik)}”)" if acik else "")

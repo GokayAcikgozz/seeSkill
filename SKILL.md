@@ -16,7 +16,7 @@ da eksik görürsen aracı düzeltirsin; öğrendiklerin bir sonraki işe kalır
 
 Kullanıcıyla her zaman **Türkçe** konuş. Müşteriye cevaplar (`cevap_en`) İngilizcedir.
 
-Skill sürümü: **4**
+Skill sürümü: **5**
 
 ## Önce: hangi moddasın?
 
@@ -36,7 +36,7 @@ engellerse bu komut için izin iste.
 2. Yoksa şu PowerShell komutunu çalıştır. Kurulu kopya yoksa ya da eskiyse programları skill'in GitHub deposundan
    indirir, parmak izini (SHA-256) doğrular ve `%LOCALAPPDATA%\AktifSkills` altına kurar; güncelse hiçbir şey indirmez:
    ```powershell
-   $ad = "aktif-see-revizyon"; $gerek = 4; $yer = "$env:LOCALAPPDATA\AktifSkills"; $k = "$yer\$ad"
+   $ad = "aktif-see-revizyon"; $gerek = 5; $yer = "$env:LOCALAPPDATA\AktifSkills"; $k = "$yer\$ad"
    $url = "{{YEREL_URL}}"; $iz = "{{YEREL_SHA256}}"
    function Get-SkillSurum($d) { try { [int]((Get-Content "$d\SURUM" -ErrorAction Stop) -split ' ')[0] } catch { 0 } }
    if ((Get-SkillSurum $k) -lt $gerek) {

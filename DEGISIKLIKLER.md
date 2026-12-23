@@ -1,5 +1,11 @@
 # Değişiklikler
 
+## Sürüm 5 — 23.12.2026
+- SEE eklentisinin iletişim kanalı ChatGPT'nin kısıtlı çalışma ortamına (sandbox) da açık: önceden yalnız okuma izni
+  verdiği için "Permission denied \\.\pipe\AktifSeeKopru" hatası alınıyordu. Ağdan erişim kapalı. Eklenti ilk
+  çalıştırmada kendiliğinden güncellenir (SEE kapalıyken).
+- Açık SEE'de eski eklenti varsa ne yapılacağını söyleyen açık hata mesajı.
+
 ## Sürüm 4 — 23.12.2026
 - Masaüstü uygulamasında program kurulumu (GitHub'dan indirme) skill'in olağan ilk adımı: ChatGPT kullanıcıdan onay ya da
   dosya beklemeden kurar.

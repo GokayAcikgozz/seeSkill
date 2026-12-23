@@ -15,6 +15,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -81,14 +82,64 @@ namespace AktifSee
         }
 
         // ---------------------------------------------------------------- boru sunucusu
+        // Varsayilan boru izinleri kisitli istemcilere (ChatGPT/Codex calisma ortami: kisitli belirtec ya da dusuk
+        // butunluk) yalniz okuma verir; istemci yazamaz ("Permission denied"). Bu bilgisayardaki istemcilere okuma-yazma
+        // verilir, agdan erisim (NU) yasaktir; dusuk butunluk etiketi boru acildiktan sonra eklenir (olusturulurken
+        // eklemek ayricalik ister). Izinli acilamazsa varsayilan izinlerle acilir.
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint surum, out IntPtr sd,
+                                                                               IntPtr uzunluk);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool GetSecurityDescriptorSacl(IntPtr sd, out bool var, out IntPtr sacl, out bool varsayilan);
+        [DllImport("advapi32.dll")]
+        static extern uint SetSecurityInfo(IntPtr h, int tur, uint bilgi, IntPtr sahip, IntPtr grup, IntPtr dacl,
+                                           IntPtr sacl);
+        [DllImport("kernel32.dll")]
+        static extern IntPtr LocalFree(IntPtr p);
+
+        static void DusukButunlukEtiketi(NamedPipeServerStream boru)
+        {
+            IntPtr sd;
+            if (!ConvertStringSecurityDescriptorToSecurityDescriptorW("S:(ML;;NW;;;LW)", 1, out sd, IntPtr.Zero)) return;
+            try
+            {
+                bool var, varsayilan;
+                IntPtr sacl;
+                if (GetSecurityDescriptorSacl(sd, out var, out sacl, out varsayilan))
+                    SetSecurityInfo(boru.SafePipeHandle.DangerousGetHandle(), 6 /* SE_KERNEL_OBJECT */,
+                                    0x10 /* LABEL_SECURITY_INFORMATION */, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, sacl);
+            }
+            finally { LocalFree(sd); }
+        }
+
+        NamedPipeServerStream BoruAc()
+        {
+            try
+            {
+                string ben = WindowsIdentity.GetCurrent().User.Value;
+                var izin = new PipeSecurity();
+                izin.SetSecurityDescriptorSddlForm("D:(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + ben + ")" +
+                                                   "(A;;GRGW;;;WD)(A;;GRGW;;;RC)(A;;GRGW;;;AC)");
+                var boru = new NamedPipeServerStream(BoruAdi, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                                                     PipeOptions.None, 0, 0, izin, HandleInheritability.None,
+                                                     PipeAccessRights.ChangePermissions | PipeAccessRights.TakeOwnership);
+                try { DusukButunlukEtiketi(boru); } catch (Exception) { }
+                return boru;
+            }
+            catch (Exception)
+            {
+                return new NamedPipeServerStream(BoruAdi, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                                                 PipeOptions.None);
+            }
+        }
+
         void Dinle()
         {
             while (!durdur)
             {
                 try
                 {
-                    using (var boru = new NamedPipeServerStream(BoruAdi, PipeDirection.InOut, 1,
-                                                                PipeTransmissionMode.Byte, PipeOptions.None))
+                    using (var boru = BoruAc())
                     {
                         boru.WaitForConnection();
                         var okur = new StreamReader(boru, new UTF8Encoding(false));

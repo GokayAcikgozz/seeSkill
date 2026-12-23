@@ -31,6 +31,11 @@ class SeeKopruMesgul(SeeKopruHatasi):
     (cogunlukla SEE'de cevap bekleyen bir pencere var, eklenti SEE arayuzunu bekliyor)."""
 
 
+class SeeKopruIzin(SeeKopruHatasi):
+    """Boru var ama bu surec yazamiyor: SEE'de eski eklenti yuklu (varsayilan boru izinleri kisitli calisma
+    ortamina -sandbox- yalniz okuma verir). Yeni eklenti boruyu kisitli istemcilere de acar."""
+
+
 def _mesgul_mu(e: OSError) -> bool:
     # ERROR_PIPE_BUSY (231): Python open() bunu errno 22 (EINVAL) olarak verir, winerror bos kalir.
     return getattr(e, "winerror", None) == 231 or (not isinstance(e, FileNotFoundError) and e.errno == 22)
@@ -52,6 +57,11 @@ def _gonder(istek: dict) -> dict:
                     if p.endswith(b"\n"):
                         break
             return json.loads(b"".join(parcalar).decode("utf-8"))
+        except PermissionError as e:
+            raise SeeKopruIzin(
+                "SEE koprusune yazma izni yok (Permission denied): bu SEE'de eklentinin eski surumu yuklu ve kisitli "
+                "calisma ortamina (sandbox) izin vermiyor. SEE'yi kapatin; program SEE'yi kendisi acar ve eklentiyi "
+                "gunceller.") from e
         except OSError as e:
             # Eklenti her istekten sonra boruyu yeniden acar; arada boru kisa sure yoktur
             # (FileNotFoundError) ya da mesguldur (ERROR_PIPE_BUSY). Birkac saniye yeniden dene.
