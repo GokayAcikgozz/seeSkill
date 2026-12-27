@@ -16,7 +16,7 @@ da eksik görürsen aracı düzeltirsin; öğrendiklerin bir sonraki işe kalır
 
 Kullanıcıyla her zaman **Türkçe** konuş. Müşteriye cevaplar (`cevap_en`) İngilizcedir.
 
-Skill sürümü: **5**
+Skill sürümü: **6**
 
 ## Önce: `see_` araçların var mı?
 
@@ -28,7 +28,7 @@ dosyaları bilgisayarda" bölümlerini atla. Uygulama bir araç için kullanıc�
 | Bu belgede geçen komut | Araç |
 |---|---|
 | `ortam`, `ortam --kur` | `see_ortam`, `paketleri_kur: true` |
-| `hazirla --sep PROJE [--pdf ...] [--not ...]` | `see_hazirla` (`proje`, `notlu_pdf`, `notlar`), sonra bitene kadar `see_is_durumu` |
+| `hazirla --sep PROJE [--pdf ...] [--not ...] [--bastan]` | `see_hazirla` (`proje`, `notlu_pdf`, `notlar`, `bastan`), sonra bitene kadar `see_is_durumu` |
 | `notlar/notN.txt` ve görüntüleri | `see_not` |
 | `sayfa --sayfa N [--bolge] [--yeni]` | `see_sayfa` (görüntü aracın cevabında gelir) |
 | `liste`, `tarif` (ve plan-bicimi.md) | `see_liste`, `see_tarif` |
@@ -38,6 +38,26 @@ dosyaları bilgisayarda" bölümlerini atla. Uygulama bir araç için kullanıc�
 Kullanıcı bir klasör verdiyse `proje` olarak klasörü ver; içinde tek .sep varsa araç onu bulur. Müşteri PDF'i ya da ayrı
 not olmasa da kullanıcının mesajındaki istek bir nottur: `notlar`a yaz ve işe başla. Araç "KISITLI" derse ya da hata
 verirse hatanın metnini kullanıcıya aynen söyle.
+
+**SÜRÜYOR = bekle, kullanıcıya sorma.** İş bitene kadar `see_is_durumu`'nu art arda kendin çağır; SEE'nin açılması
+dakikalar sürebilir. Kullanıcıdan "devam et" bekleme, lisans seçimi ya da "Next" isteme.
+
+**SEE görünmeden çalışır.** Araç SEE'yi Windows'un ayrı, görünmeyen bir masaüstünde açar; açılış ve deneme lisansı
+penceresini kendisi geçer. Kullanıcı ekranda SEE'yi görmez: "ekrandaki pencereye bas", "SEE açıldı mı" deme.
+
+**SEE'nin dilini ve ayarlarını değiştirme.** Araçlar her arayüz dilindeki SEE ile çalışır (Türkçe SEE dahil). Bir hata
+çıkınca SEE'yi başka dilde açmayı deneme, kayıt defterine dokunma, SEE'yi kendin başlatma ya da kapatma; araç SEE hazır
+olmadı derse kullanıcıdan yalnız SEE'yi kendisinin açmasını iste (proje açmadan) ve aynı aracı yeniden çalıştır.
+
+## Bilgisayarda eski bir revizyon varsa
+
+Kullanıcı bir değişiklik istediğinde iş **yapılır**. Klasörde, önceki sohbette ya da eski iş sonucunda bulduğun bir .sep,
+PDF ya da raporu "bu zaten yapılmış, bunu kullanın" diye **verme**; içinde istenenlerin olduğunu varsayma.
+- Her istekte `hazirla` ile başla. Projenin daha önce hazırlanmış revizyonu varsa araç "İŞ BAŞLAMADI" der ve sorulacak soruyu
+  yazar: kullanıcıya **sor** ("yine de baştan yapayım mı, var olanın üstüne mi devam edeyim?") ve cevabını bekle.
+- Baştan derse `bastan: true` (`--bastan`); üstüne derse proje olarak o revizyon dosyasını ver.
+- Kullanıcı zaten "baştan / yeniden / sıfırdan yap" dediyse sorma, `bastan: true` ile yap.
+- Aynı sohbette kendi yaptığın revizyonun düzeltmesinde bunu sorma: planı düzeltip `uygula` (aşağıda "revize").
 
 ## Araç yoksa: hangi moddasın?
 
@@ -79,8 +99,8 @@ isteme; komutu yukarıdaki gibi sandbox dışında çalıştırma isteğiyle gö
    kurulu kopya yoksa ya da eskiyse indirir, parmak izini (SHA-256) doğrular ve `%LOCALAPPDATA%\AktifSkills` altına kurar:
    ```powershell
    $yerel = "<bu SKILL.md'nin klasoru>"
-   $ad = "aktif-see-revizyon"; $gerek = 5; $yer = "$env:LOCALAPPDATA\AktifSkills"; $k = "$yer\$ad"
-   $url = "https://github.com/GokayAcikgozz/seeSkill/releases/download/s5/aktif-see-revizyon-s5.zip"; $iz = "F17F8BB45F15B5EFF5154F9F0FA0F1EBAFFA574EBB8C92C3E2061813FFA80366"
+   $ad = "aktif-see-revizyon"; $gerek = 6; $yer = "$env:LOCALAPPDATA\AktifSkills"; $k = "$yer\$ad"
+   $url = "https://github.com/GokayAcikgozz/seeSkill/releases/download/s6/aktif-see-revizyon-s6.zip"; $iz = "29CC2706B5553A326CFD974DFB7D6B964B54E6324DD1670867AC357B1F08BBE1"
    try { [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software", $true).Close(); $kisitli = $false } catch { $kisitli = $true }
    if ($kisitli -or "$env:HTTPS_PROXY" -match "127\.0\.0\.1:9/?$") { throw "KISITLI ORTAM: bu komut sandbox icinde calisti. Ayni komutu sandbox disinda (require_escalated) yeniden gonder." }
    function Get-SkillSurum($d) { try { [int]((Get-Content -LiteralPath "$d\SURUM" -ErrorAction Stop) -split ' ')[0] } catch { 0 } }
@@ -92,7 +112,7 @@ isteme; komutu yukarıdaki gibi sandbox dışında çalıştırma isteğiyle gö
      if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $iz) { Remove-Item $zip; throw "Parmak izi tutmadi, kurulmadi." }
      Remove-Item $k -Recurse -Force -ErrorAction SilentlyContinue
      Expand-Archive -LiteralPath $zip -DestinationPath $yer -Force; Remove-Item $zip }
-   "SKILL: $k (surum $(Get-SkillSurum $k), talimat 5.4)"
+   "SKILL: $k (surum $(Get-SkillSurum $k), talimat 6.0)"
    ```
    Çıktıdaki klasör `<skill klasörü>`dür. "KISITLI ORTAM" çıkarsa komutu sandbox dışında yeniden gönder. Bu satırı
    (`SKILL: ... surum ..., talimat ...`) kullanıcıya aynen göster. Parmak izi tutmazsa dosyayı kullanma, kullanıcıya
@@ -135,6 +155,27 @@ dışa aktarımını ve PDF'i iste.
 
 Bunu kullanıcıya ilk işte bir kez, kısaca söyle. Yerel modda bile bir işlem SEE'de tutmayabilir: araç her işlemin
 sonucunu ayrı ayrı yazar; "hepsini yaptım" demeden önce sonuçları ve görüntüleri kontrol et.
+
+## Projeyi başka dile çevirme isteği
+
+"Tanımlamalar Fransızca/İngilizce olsun" gibi isteklerde dil, SEE'nin menü dili değil projedeki yazılardır. SEE'nin diline
+hiç dokunma (yanlış dil SEE'yi açılamaz hale getirir), kullanıcıdan da isteme; yazıları **sen** çevirip plana yaz:
+
+1. **Bileşen, klemens, kablo açıklamaları.** Çizimde görünen açıklama `160030`'dur (Description 00). Aynı satırın öbür
+   açıklama alanlarında çeviriler çoğunlukla hazırdır: `liste --liste 4010` ve `--liste 4020` ile hangi alanın hangi dil
+   olduğuna **bak** (Aktif projelerinde genellikle `165165` İngilizce, `165170` Fransızca). Hazırsa her liste için tek bir
+   `alan_doldur` yaz; tek tek `alan_degistir` yazma. İki dil isteniyorsa ikisini tek hücreye koy (`"{165170} /\n{165165}"`).
+2. **Hazır çevirisi olmayan dil** (ör. Almanca, Rusça, Arapça) ve kaynağı boş ya da "X" gibi yer tutucu olanlar: terimleri
+   kendin çevir. Aynı açıklamayı taşıyan bütün satırlar tek `alan_degistir` ile değişir: `eslesme`ye bileşen adını değil
+   eski açıklamayı yaz (`{"160030": "Geçiş klemensi"}`). Her alfabe yazılabilir.
+3. **Sayfa başlıkları** (4001 listesi, alan `120130`), **proje bilgisi/antet** (`liste --proje`) ve **sayfadaki serbest yazılar**
+   (`sayfa`, `yazi_degistir`): Türkçe kalanları çevir. Bileşen adları, ürün kodları, tel numaraları çevrilmez.
+4. **Teknik değerleri karşılaştır:** Türkçe ve yabancı açıklamada değer farklıysa (ör. birinde B 2x2A, öbüründe C 2x6A)
+   hangisinin doğru olduğunu kullanıcıya sor, çeviriyi yine de uygula ve farkı raporda söyle.
+5. **Malzeme Listesi gibi üretilmiş liste sayfaları:** açıklama değişince `uygula` bunları SEE'nin kendi komutuyla yeniden
+   oluşturur ve sonucu PDF'ten denetler. Liste boş ya da bozuk çıkarsa kaydetmeden geri alır ve "kontrol edin" diye bildirir:
+   o uyarıyı kullanıcıya aynen ilet (listeyi SEE'de elle oluşturmalı). Kendin başka yoldan üretmeyi deneme.
+6. Uzun açıklama çizimde komşu yazıya binebilir: yeni sayfa görüntülerine bak.
 
 ## Girdiler
 
@@ -235,6 +276,7 @@ açıklamaları okumadan değiştirme.
 
 - **Asıl projeye dokunma.** Yerel mod her zaman kopyada çalışır; yeni dosya adı revizyon koduyla (ör. `123456-1L ...` →
   `123456-2L ...`). Kullanıcının açık bir SEE projesini kapatma, ona soru cevaplama: SEE soru sorarsa araç durur ve sorar.
+- **Çok satırda aynı türden alan değişikliği** (çeviri, toplu doldurma) için `alan_doldur` kullan.
 - **Değerleri listeden birebir al.** `eslesme` değerleri ve bileşen adları `liste`/`sayfa` çıktısındaki yazımla aynı
   olmalı. Notta ya da projede olmayan bir değeri (ürün kodu, sigorta değeri, kesit) uydurma: kullanıcıya sor; cevap
   yoksa `elle` ile hangi bilginin gerektiğini yaz.

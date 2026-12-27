@@ -6,12 +6,15 @@ Kurallar (kullanıcı isteği: SEE görünmesin, fare/odak alınmasın):
 - SEE "sistem DPI farkında" bir uygulamadır; koordinatlar onun uzayında olsun diye bu modüldeki tüm ölçüm ve mesajlar
   iş parçacığı DPI bağlamı SYSTEM_AWARE iken yapılır (`dpi_baglami`). DPI farkında olmayan bir süreçten bakınca görünüm
   1/ölçek oranında küçük görünür ve tıklar kayar (4 Ara 2026 testinde ölçek 1,25 idi).
+- SEE'nin pencere başlıkları ve düğme yazıları arayüz diline göre değişir (Türkçe, Fransızca ... SEE); denetim kimlikleri
+  her dilde aynıdır. Pencereler ve düğmeler yazılarıyla değil kimlikleriyle tanınır (`denetimli`, `onayla`).
 """
 from __future__ import annotations
 
 import contextlib
 import ctypes
 import ctypes.wintypes as wt
+import subprocess
 import time
 from dataclasses import dataclass
 from typing import Callable, Iterator
@@ -201,27 +204,20 @@ class See:
     def diyaloglar(self) -> list[int]:
         return [h for h in ust_pencereler(self.pid) if sinif(h) == "#32770"]
 
-    def diyalog_bekle(self, once: list[int] | set[int], baslik: str | Callable[[str], bool] | None = None,
+    def diyalog_bekle(self, once: list[int] | set[int], kosul: Callable[[int], bool] | None = None,
                       sure: float = 10.0, ekran_disi: bool = True) -> int | None:
-        """`once` listesinde olmayan yeni bir #32770 diyaloğu bekler; bulunca (istenirse) ekran dışına alır."""
+        """`once` listesinde olmayan (ve `kosul`a uyan) yeni bir #32770 diyaloğu bekler; bulunca ekran dışına alır."""
         once = set(once)
         bitis = time.monotonic() + sure
         while time.monotonic() < bitis:
             for h in self.diyaloglar():
                 if h in once:
                     continue
-                t = metin(h)
-                if baslik is None or (baslik(t) if callable(baslik) else t == baslik):
+                if kosul is None or kosul(h):
                     if ekran_disi:
                         ekrandan_al(h)
                     return h
             time.sleep(0.01)
-        return None
-
-    def diyalog(self, baslik: str) -> int | None:
-        for h in self.diyaloglar():
-            if metin(h) == baslik:
-                return h
         return None
 
     # ---- görünüm fare mesajları ------------------------------------------------------
@@ -306,6 +302,25 @@ def dugme(dlg: int, kimlik: int) -> None:
     u32.PostMessageW(h, BM_CLICK, 0, 0)
 
 
+def denetimli(dlg: int, *kimlikler: int) -> bool:
+    """Pencerede bu denetim kimliklerinin hepsi var mı (SEE pencereleri dile bağlı olmadan böyle tanınır)."""
+    return set(kimlikler) <= {u32.GetDlgCtrlID(c) for c in cocuklar(dlg)}
+
+
+def onayla(dlg: int, iptal: str = "") -> bool:
+    """Mesaj kutusunda Evet (6) ya da Tamam (1) düğmesine, tek düğmeliyse o düğmeye basar. Basacak düğme yoksa False.
+    Windows tek "Tamam"lı kutuda düğmeye 2 (iptal) kimliği verir; yalnız iptal düğmesi olan ilerleme penceresi onunla
+    karışmasın diye yazısı `iptal` olan tek düğmeye basılmaz."""
+    dugmeler = {u32.GetDlgCtrlID(c): c for c in cocuklar(dlg) if sinif(c) == "Button"}
+    h = dugmeler.get(6) or dugmeler.get(1)
+    if not h and len(dugmeler) == 1:
+        tek = next(iter(dugmeler.values()))
+        h = tek if not iptal or kontrol_metni(tek).replace("&", "") != iptal.replace("&", "") else None
+    if h:
+        u32.PostMessageW(h, BM_CLICK, 0, 0)
+    return bool(h)
+
+
 def yaz(dlg: int, kimlik: int, deger: str) -> None:
     h = u32.GetDlgItem(dlg, kimlik)
     if not h:
@@ -326,6 +341,41 @@ def mesaj_kutusu_metni(dlg: int) -> str:
             if t:
                 parcalar.append(t)
     return " ".join(parcalar)
+
+
+def erisim_metni(h: int) -> str:
+    """Penceredeki yazılar, Windows erişilebilirlik arayüzüyle (salt okuma). SEE'nin lisans penceresi WPF'tir: başlığı boş,
+    içindeki yazı ve düğmeler ayrı pencere değildir, yukarıdaki yollarla görünmez."""
+    betik = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;"
+             f"$e=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]{int(h)});"
+             "$e.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)|"
+             "%{$_.Current.Name}|?{$_}|select -Unique")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", betik], capture_output=True, timeout=15,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return " | ".join(" ".join(s.split()) for s in r.stdout.decode("utf-8", "replace").splitlines() if s.strip())
+
+
+def deneme_lisansini_gec(h: int) -> bool:
+    """SEE'nin deneme lisansı penceresinde "değerlendirme modunda devam et"i seçip İleri'ye basar (kullanıcının isteği,
+    27 Ara 2026). Yalnız bu iki düğme de varsa ve açıksa; kimlikleri her dilde aynıdır. Süresi dolmuş lisansta seçenek
+    kapalıdır: dokunulmaz. Lisans etkinleştirmeye hiç dokunulmaz."""
+    betik = ("Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;"
+             f"$e=[Windows.Automation.AutomationElement]::FromHandle([IntPtr]{int(h)});"
+             "function B($k){$e.FindFirst([Windows.Automation.TreeScope]::Descendants,(New-Object "
+             "Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty,$k)))};"
+             "$s=B 'RADIOBUTT_CONTINUE_EVALUATION';$i=B 'NEXT_BUTTON';"
+             "if($s -and $i -and $s.Current.IsEnabled){"
+             "$s.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select();Start-Sleep -m 200;"
+             "if($i.Current.IsEnabled){$i.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();'GECILDI'}}")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", betik], capture_output=True, timeout=15,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return b"GECILDI" in r.stdout
 
 
 def yanit_veriyor(h: int, ms: int = 500) -> bool:

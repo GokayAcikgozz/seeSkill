@@ -1,6 +1,6 @@
 """SEE Electrical'da revizyon işlemlerini arka planda uygulayan motor.
 
-SEE açık olmalı (lisans penceresi kullanıcı tarafından geçilmiş) ve AktifSeeKopru eklentisi yüklü olmalı. Motor projenin
+SEE'yi motor kendisi başlatır (bkz. masaustu.py: görünmeyen masaüstü); AktifSeeKopru eklentisi yüklü olmalı. Motor projenin
 çalışma kopyasını açar, ana pencereyi gizler ve işlemleri uygular:
 
 | İşlem          | Yol                                                                         |
@@ -20,6 +20,8 @@ fare/klavye kullanılmaz, SEE öne gelmez, odak alınmaz. Her işlem sonradan do
 """
 from __future__ import annotations
 
+import ctypes
+import ctypes.wintypes as wt
 import os
 import re
 import subprocess
@@ -30,6 +32,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import kopru as see_kopru
+from . import masaustu
 from . import konum, opendata
 from . import pencere as p
 
@@ -42,8 +45,6 @@ KOMUT_BUL = 41231  # Find And Replace (yalnız serbest yazılar; bileşen etiket
 BM_SETCHECK = 0x00F1
 BM_GETCHECK = 0x00F0
 GW_OWNER = 4
-BUL_BASLIK = "Find And Replace"
-IPUCU_BASLIK = "Tip Of The Day"
 SAYFA_LISTESI = 4001
 IZGARA_MM = 5.0  # SEE şema ızgarası (taşımalar bu adıma yaslanır)
 # n. revizyon satırı (1'den): 102100 + 60*(n-1) + alan
@@ -55,6 +56,60 @@ UYGULANDI, UYARI, ELLE, HATA = "uygulandı", "kontrol edin", "elle yapılacak", 
 
 class SeeHatasi(RuntimeError):
     pass
+
+
+# SEE pencereleri denetim kimlikleriyle tanınır: başlıklar SEE'nin arayüz diline göre değişir (V8R4 kaynaklarında İngilizce
+# ve Türkçe karşılaştırıldı, 27 Ara 2026: kimlikler aynı).
+def _ipucu_penceresi(h: int) -> bool:  # Tip Of The Day / Günün İpucu
+    return p.denetimli(h, 1, 198, 199, 201, 202)
+
+
+def _bul_penceresi(h: int) -> bool:  # Find And Replace / Bul ve Değiştir
+    return p.denetimli(h, 19330, 19331, 2155)
+
+
+def _ozellik_penceresi(h: int) -> bool:  # Component Properties / Komponent Özellikleri (41004: özellik ızgarası)
+    return p.denetimli(h, 41004, 1, 2) and not any(p.denetimli(h, k) for k in (41239, 17163, 19250))
+
+
+def pdf_mesaji(metin: str) -> bool | None:
+    """SEE'nin PDF sonucu: True başarılı, False başarısız, None başka bir mesaj."""
+    if re.search(r"not successful|başarısız", metin, re.I):
+        return False
+    return True if re.search(r"success|başarılı", metin, re.I) else None
+
+
+def _kullanici_ortami() -> dict[str, str]:
+    """Kullanıcının tam Windows ortam değişkenleri. ChatGPT uygulaması eklentinin sürecine kısaltılmış bir ortam verir
+    (COMPUTERNAME, CommonProgramFiles, PUBLIC, ALLUSERSPROFILE ... yok; ölçüldü, 27 Ara 2026); SEE kullanıcının kendi
+    açtığı gibi başlasın diye eksikler Windows'tan tamamlanır."""
+    ortam = dict(os.environ)
+    try:
+        k32, adv, ue = (ctypes.WinDLL(ad, use_last_error=True) for ad in ("kernel32", "advapi32", "userenv"))
+        k32.GetCurrentProcess.restype = wt.HANDLE
+        adv.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE)]
+        ue.CreateEnvironmentBlock.argtypes = [ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.BOOL]
+        ue.DestroyEnvironmentBlock.argtypes = [ctypes.c_void_p]
+        k32.CloseHandle.argtypes = [wt.HANDLE]
+        kimlik, blok = wt.HANDLE(), ctypes.c_void_p()
+        if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008, ctypes.byref(kimlik)):  # TOKEN_QUERY
+            return ortam
+        try:
+            if not ue.CreateEnvironmentBlock(ctypes.byref(blok), kimlik, False):
+                return ortam
+        finally:
+            k32.CloseHandle(kimlik)
+        var = {ad.upper() for ad in ortam}
+        adres = blok.value
+        while adres and (satir := ctypes.wstring_at(adres)):
+            ad, _, deger = satir.partition("=")
+            if ad and ad.upper() not in var:
+                ortam[ad] = deger
+            adres += ctypes.sizeof(ctypes.c_wchar) * (len(satir) + 1)
+        ue.DestroyEnvironmentBlock(blok)
+    except (OSError, AttributeError):
+        pass
+    return ortam
 
 
 @dataclass
@@ -247,9 +302,9 @@ class SeeMotoru:
     # ------------------------------------------------------------------ bağlantı / proje
     def baglan(self, baslat: bool = True, sure: float = 300) -> None:
         """SEE'ye bağlanır. SEE açık değilse program kendisi başlatır ve ana penceresini gizler (kullanıcı SEE'yi açmaz).
-        Deneme lisansında SEE açılışta lisans penceresi gösterir: o pencere kullanıcıya bırakılır (otomatikleştirilmez),
-        program geçilmesini bekler. Tam lisansta bu pencere çıkmaz."""
+        Deneme lisansının açılış penceresi "değerlendirme modunda devam" ile geçilir; tam lisansta bu pencere çıkmaz."""
         self.see = p.See.bul()
+        see_kopru.SAHIP = self.see.pid if self.see else 0
         if self.see is None:
             if not baslat:
                 raise SeeHatasi("SEE Electrical açık değil.")
@@ -289,13 +344,13 @@ class SeeMotoru:
                                if any("Live Update" in a for a in acik) else ""))
 
     def _acilis_pencereleri(self, sure: float = 0.0) -> None:
-        """SEE'nin açılışta gösterdiği "Tip Of The Day" penceresi Close ile kapatılır (ipucu ayarına dokunulmaz).
+        """SEE'nin açılışta gösterdiği "Tip Of The Day" (Günün İpucu) penceresi kapatılır (ipucu ayarına dokunulmaz).
         Açılış sırasında geç gelebildiği için `sure` sn izlenir."""
         assert self.see
         bitis = time.monotonic() + sure
         while True:
             for h in self.see.diyaloglar():
-                if p.metin(h) == IPUCU_BASLIK and p.u32.GetDlgItem(h, 1):
+                if _ipucu_penceresi(h):
                     p.ekrandan_al(h)
                     p.dugme(h, 1)
                     self._bekle_kapansin(h, 5)
@@ -307,41 +362,107 @@ class SeeMotoru:
         exe = see_exe()
         if exe is None:
             raise SeeHatasi("SEE Electrical bu bilgisayarda bulunamadı (SEE.exe). Kurulu değilse kurun.")
-        self.log("SEE Electrical arka planda başlatılıyor (deneme lisansı penceresi çıkarsa: Continue evaluation mode -> Next)...")
+        self.log(f"SEE Electrical arka planda başlatılıyor ({exe.parent.name})...")
         # SW_HIDE ile başlatma KULLANILMAZ: Windows onu sürecin ilk penceresine uygular, o da deneme lisansı penceresi
         # (7 Ara 2026: lisans penceresi görünmez oldu, SEE hiç açılmadı). Ana pencere belirir belirmez gizlenir.
         if see_surecleri():
             # SEE süreci var ama ana penceresi yok: açılıyor (ör. lisans penceresinde bekliyor). İkincisi başlatılmaz.
             self.log("  SEE zaten açılıyor; hazır olması bekleniyor.")
+            surec = None
         else:
             if not eklenti_kurulu() or not eklenti_guncel():
                 eklenti_kur(exe.parent, self.log)
-            subprocess.Popen([str(exe)], cwd=str(exe.parent), close_fds=True)
+            surec = subprocess.Popen([str(exe)], cwd=str(exe.parent), env=_kullanici_ortami(), close_fds=True)
             self.see_bizim = True
-        bitis = time.monotonic() + sure
-        hatirlatildi = False
+        basla = time.monotonic()
+        bitis = basla + sure
+        son_bakis, gorulen, kopru_hatasi = basla, None, ""
+        son_yoklama, ileti, ileti_basi, kapandi = basla, [], None, ""
+        denenen: dict[int, int] = {}
         while time.monotonic() < bitis:
             time.sleep(0.1)
+            if time.monotonic() - son_yoklama > 2:  # SEE hata verip kapandıysa boşuna beklenmez, iletisi söylenir
+                son_yoklama = time.monotonic()
+                bekleyen = self._acilista_bekleyen(yalniz_ileti=True)
+                ileti_basi = (ileti_basi or son_yoklama) if bekleyen else None
+                ileti = bekleyen or ileti
+                if (surec is None or surec.poll() is not None) and not see_surecleri():
+                    kapandi = "SEE açılırken kendiliğinden kapandı."
+                    break
+                if ileti_basi and masaustu.gizli_mi() and son_yoklama - ileti_basi > 20:
+                    kapandi = "SEE açılırken bir ileti gösterip cevap bekledi."  # kullanıcı göremez: beklemek boşuna
+                    break
+                self._deneme_lisansi(denenen)
+            if time.monotonic() - son_bakis > 20:  # uzun sürüyorsa ekranda ne beklediği söylenir (değiştikçe)
+                son_bakis = time.monotonic()
+                acik = self._acilista_bekleyen()
+                if acik != gorulen:
+                    gorulen = acik
+                    self.log(f"  SEE {son_bakis - basla:.0f} sn'dir açılıyor. " + (
+                        f"SEE'nin açık penceresi: “{' / '.join(acik)}”." + (
+                            " Bekleniyor." if masaustu.gizli_mi() else " Cevap istiyorsa kullanıcı cevaplamalı.") if acik
+                        else "Cevap bekleyen pencere yok; kullanıcının bir şey yapması gerekmiyor, bekleniyor."))
             see = p.See.bul()
             if see is None:
-                if not hatirlatildi and time.monotonic() > bitis - sure + 20:
-                    self.log("  SEE açılışta bekliyor: ekrandaki IGE+XAO lisans penceresinde 'Continue evaluation mode' seçip Next'e basın.")
-                    hatirlatildi = True
                 continue
             see.gizle()
+            self.see, see_kopru.SAHIP = see, see.pid
+            self._acilis_pencereleri()  # ipucu penceresi eklentinin cevap vermesini bekletmesin
             try:
                 see_kopru.komut("ping", zaman_asimi=3)
-            except see_kopru.SeeKopruHatasi:
+            except see_kopru.SeeKopruHatasi as e:
+                kopru_hatasi = str(e)
                 continue
-            self.see = see
             for _ in range(10):  # MFC açılışın sonunda pencereyi yeniden gösterebiliyor
                 time.sleep(0.3)
                 see.gizle()
             self._acilis_pencereleri(sure=6)
             self.log("  SEE hazır (gizli).")
             return
-        raise SeeHatasi(f"SEE {sure:.0f} sn içinde hazır olmadı. Lisans penceresi açık kalmış olabilir ya da SEE kapandı "
-                        "(lisans penceresinde 'Continue evaluation mode' seçilmeden Next/Close'a basılırsa SEE kapanır).")
+        if kapandi:
+            self._yarim_see_kapat(surec)
+            raise SeeHatasi(kapandi + (f" İletisi: “{' / '.join(ileti)}”." if ileti else "")
+                            + " Kullanıcı SEE'yi kendisi açıp açılabildiğine baksın (proje açmadan; SEE hangi dildeyse öyle "
+                            "kalsın). Açılıyorsa aynı iş yeniden başlatılsın: program açık SEE'ye bağlanır.")
+        acik = self._acilista_bekleyen()
+        ana_acildi, self.see = self.see is not None, None
+        neden = (f"SEE'nin açık penceresi: “{' / '.join(acik)}”" if acik
+                 else f"SEE açıldı ama Aktif eklentisi cevap vermedi ({kopru_hatasi})" if ana_acildi
+                 else "SEE'nin ana penceresi hiç açılmadı" if see_surecleri() else "SEE açılırken kapandı")
+        self._yarim_see_kapat(surec)
+        raise SeeHatasi(f"SEE {sure:.0f} sn içinde hazır olmadı. {neden}. Kullanıcı SEE'yi kendisi açsın (proje açmadan; SEE "
+                        "hangi dildeyse öyle kalsın), sonra aynı iş yeniden başlatılsın: program açık SEE'ye bağlanır.")
+
+    def _yarim_see_kapat(self, surec) -> None:
+        """Bu motorun başlattığı, yarım açılmış SEE kalmasın: sonraki deneme ona takılır."""
+        if surec is not None and surec.poll() is None:
+            subprocess.run(["taskkill", "/PID", str(surec.pid), "/F"], capture_output=True, timeout=30,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.see, self.see_bizim, see_kopru.SAHIP = None, False, 0
+
+    def _deneme_lisansi(self, denenen: dict[int, int]) -> None:
+        for pid in see_surecleri():
+            for h in p.ust_pencereler(pid):
+                if p.sinif(h).startswith("HwndWrapper") and denenen.get(h, 0) < 3:
+                    denenen[h] = denenen.get(h, 0) + 1
+                    if p.deneme_lisansini_gec(h):
+                        self.log("  Deneme lisansı penceresi geçildi (değerlendirme modunda devam).")
+
+    @staticmethod
+    def _acilista_bekleyen(yalniz_ileti: bool = False) -> list[str]:
+        """Açılmakta olan SEE'nin ekranda duran pencerelerinin yazıları (lisans penceresi, uyarı ...).
+        yalniz_ileti: yalnız ileti kutuları (#32770); sık yoklamak için ucuzdur."""
+        yazilar = []
+        for pid in see_surecleri():
+            for h in p.ust_pencereler(pid):
+                if yalniz_ileti and (p.sinif(h) != "#32770" or _ipucu_penceresi(h)):
+                    continue
+                parcalar = [p.metin(h)]
+                if p.yanit_veriyor(h):  # yüklenirken cevap vermeyen pencereye metin sorulursa beklenir
+                    parcalar += [p.kontrol_metni(c) for c in p.cocuklar(h) if p.sinif(c) in ("Static", "Button")]
+                yazi = " | ".join(x for x in (" ".join(y.split()) for y in parcalar) if x)
+                yazilar.append((yazi or (p.erisim_metni(h) if p.sinif(h).startswith("HwndWrapper") else ""))[:300])
+        return [y for y in dict.fromkeys(yazilar) if y]
 
     def kapat(self) -> None:
         """İş bitince: açık proje kapatılır (çıktı dosyası kilitli kalmasın); SEE'yi program başlattıysa SEE de kapatılır."""
@@ -486,7 +607,7 @@ class SeeMotoru:
         goruldu = set(p.ust_pencereler(pid, yalniz_gorunur=False))
         p.dugme(dlg, 1)  # Generate
         mesajlar: list[str] = []
-        basarili = False
+        basarili = basarisiz = False
         son, durgun = -1, 0
         bitis = time.monotonic() + sure
         while time.monotonic() < bitis:
@@ -498,8 +619,12 @@ class SeeMotoru:
                 p.ekrandan_al(h)
                 metin = " ".join((p.mesaj_kutusu_metni(h) or p.metin(h) or "").split())
                 mesajlar.append(metin)
-                basarili = basarili or bool(re.search(r"success|başarı", metin, re.I))
+                sonuc = pdf_mesaji(metin)
+                basarili = basarili or bool(sonuc)
+                basarisiz = basarisiz or sonuc is False
                 p.dugme(h, 1) if p.u32.GetDlgItem(h, 1) else p.dugme(h, 2)
+            if basarisiz:
+                break
             if hedef.exists():
                 boyut = hedef.stat().st_size
                 durgun = durgun + 1 if boyut == son and boyut > 0 else 0
@@ -666,7 +791,7 @@ class SeeMotoru:
             if h in once:
                 continue
             p.ekrandan_al(h)
-            if p.metin(h).startswith("Component Properties"):
+            if _ozellik_penceresi(h):
                 p.dugme(h, 1)
                 time.sleep(0.5)
             elif not soru:
@@ -753,7 +878,7 @@ class SeeMotoru:
             time.sleep(1.2)
             for h in self._yeni_diyaloglar(once):
                 p.ekrandan_al(h)
-                if p.metin(h).startswith("Component Properties"):
+                if _ozellik_penceresi(h):
                     time.sleep(0.4)
                     try:
                         satir = p.izgara_satir_sayisi(h)
@@ -909,7 +1034,7 @@ class SeeMotoru:
         self._esc()
         once = set(self.see.diyaloglar())
         self.see.komut(KOMUT_BUL)
-        d = self.see.diyalog_bekle(once, BUL_BASLIK, sure=15)
+        d = self.see.diyalog_bekle(once, _bul_penceresi, sure=15)
         if not d:
             raise SeeHatasi("SEE'de Bul ve Değiştir penceresi açılmadı.")
         bul_pencereleri = [d]
@@ -935,7 +1060,7 @@ class SeeMotoru:
                     goruldu.add(h)
                     p.ekrandan_al(h)
                     son = time.monotonic()
-                    if p.metin(h) == BUL_BASLIK:
+                    if _bul_penceresi(h):
                         bul_pencereleri.append(h)
                         continue
                     metin = p.mesaj_kutusu_metni(h)
@@ -969,7 +1094,7 @@ class SeeMotoru:
         bitis = time.monotonic() + sure
         while time.monotonic() < bitis:
             for h in self.see.diyaloglar():
-                if h in haric or p.metin(h) == BUL_BASLIK:
+                if h in haric or _bul_penceresi(h):
                     continue
                 metin = p.mesaj_kutusu_metni(h)
                 if metin:

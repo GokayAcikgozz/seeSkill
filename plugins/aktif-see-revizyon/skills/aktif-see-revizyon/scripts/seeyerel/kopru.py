@@ -14,12 +14,27 @@ Komut satiri:
 """
 from __future__ import annotations
 
+import ctypes
 import json
+import msvcrt
 import sys
 import threading
 import time
 
 BORU = r"\\.\pipe\AktifSeeKopru"
+# Komutların gitmesi gereken SEE süreci (0: denetlenmez). Boru her komuttan sonra yeniden açılır; bilgisayarda ikinci bir SEE
+# (kullanıcının kendi açtığı) varsa araya girebilir: komut ona asla gönderilmez.
+SAHIP = 0
+
+
+def _sahip_mi(boru) -> bool:
+    if not SAHIP:
+        return True
+    pid = ctypes.c_ulong()
+    if not ctypes.WinDLL("kernel32").GetNamedPipeServerProcessId(ctypes.c_void_p(msvcrt.get_osfhandle(boru.fileno())),
+                                                                ctypes.byref(pid)):
+        return True
+    return pid.value == SAHIP
 
 
 class SeeKopruHatasi(RuntimeError):
@@ -36,6 +51,10 @@ class SeeKopruIzin(SeeKopruHatasi):
     ortamina -sandbox- yalniz okuma verir). Yeni eklenti boruyu kisitli istemcilere de acar."""
 
 
+class _BaskaSee(OSError):
+    pass
+
+
 def _mesgul_mu(e: OSError) -> bool:
     # ERROR_PIPE_BUSY (231): Python open() bunu errno 22 (EINVAL) olarak verir, winerror bos kalir.
     return getattr(e, "winerror", None) == 231 or (not isinstance(e, FileNotFoundError) and e.errno == 22)
@@ -47,6 +66,9 @@ def _gonder(istek: dict) -> dict:
     while True:
         try:
             with open(BORU, "r+b", buffering=0) as boru:
+                if not _sahip_mi(boru):
+                    raise _BaskaSee("SEE koprusunu baska bir SEE tutuyor: bilgisayarda ikinci bir SEE acik. Is bitene kadar "
+                                    "kullanici SEE'yi kapali tutsun (kaydedilmemis isi varsa once kaydetsin).")
                 boru.write((json.dumps(istek, ensure_ascii=False) + "\n").encode("utf-8"))
                 parcalar = []
                 while True:
@@ -67,6 +89,8 @@ def _gonder(istek: dict) -> dict:
             # (FileNotFoundError) ya da mesguldur (ERROR_PIPE_BUSY). Birkac saniye yeniden dene.
             son_hata = e
             if time.monotonic() > bitis:
+                if isinstance(e, _BaskaSee):
+                    raise SeeKopruHatasi(str(e)) from None
                 if isinstance(e, FileNotFoundError):
                     raise SeeKopruHatasi(
                         "SEE koprusune baglanilamadi: SEE Electrical acik mi, eklenti kayitli mi "

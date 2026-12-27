@@ -295,9 +295,12 @@ def ortam(a) -> None:
     print("\n" + ("YEREL SEE MODU HAZIR: hazirla --sep <proje.sep> ile başlayın." if not sorun else f"HAZIR DEĞİL: {sorun}"))
 
 
+SORU_KODU = 3  # iş başlamadı: önce kullanıcıya sorulacak
+
+
 def _yerel_oku(a) -> None:
     """hazirla --sep: listeler ve PDF SEE'den alınır (hazırlamanın silmediği kardeş klasöre)."""
-    from seeyerel import calistir
+    from seeyerel import calistir, dosyalar
 
     sep = Path(a.sep)
     if not sep.is_file():
@@ -306,6 +309,10 @@ def _yerel_oku(a) -> None:
         sys.exit(f"HATA: {sep.name} bir SEE projesi (.sep) değil.")
     if a.listeler and (a.pdf or False):
         return  # ikisi de verildi: SEE açılmaz (ör. gelistir dene)
+    bulunan = [] if getattr(a, "bastan", False) else dosyalar.onceki_revizyonlar(sep)
+    if bulunan:
+        print(dosyalar.soru(sep, bulunan))
+        sys.exit(SORU_KODU)
     sorun = calistir.hazir_mi()
     if sorun:
         sys.exit("HATA: yerel SEE modu çalışamıyor: " + sorun)
@@ -574,7 +581,7 @@ def tarif(a) -> None:
 
     d = _durum_oku(Path(a.calisma))
     v = _veri(d)
-    print("Open Data ile değiştirilebilen alanlar (alan_degistir; liste: alan kimliği:başlık):")
+    print("Open Data ile değiştirilebilen alanlar (alan_degistir, alan_doldur; liste: alan kimliği:başlık):")
     for lid, alanlar in ICE_ALANLAR.items():
         t = v.liste(lid)
         if t is None:
@@ -651,7 +658,7 @@ def _plan_denetimi(plan: dict, d: dict) -> list[str]:
         for k, i in enumerate(n.get("islemler") or [], 1):
             t = i.get("islem")
             yer = f"not #{no} işlem {k} ({t})"
-            if t not in ("alan_degistir", "proje_degistir", *ELLE_ISLEMLER):
+            if t not in ("alan_degistir", "alan_doldur", "proje_degistir", *ELLE_ISLEMLER):
                 sorunlar.append(f"{yer}: bilinmeyen işlem")
                 continue
             if t in ELLE_ISLEMLER and t != "elle":
@@ -664,6 +671,8 @@ def _plan_denetimi(plan: dict, d: dict) -> list[str]:
             if t == "alan_degistir" and str((i.get("eslesme") or {}).get("160010", "")).strip() in silinen - {""}:
                 sorunlar.append(f"{yer}: {i['eslesme']['160010']} planda elle silinip yeniden ekleniyor; Open Data değişikliği "
                                 "silinen bileşene gider. Yeni değerleri sembol_ekle'nin 'yeni' / 'ozellikler' alanına yaz")
+            if t == "alan_doldur" and not (str(i.get("liste") or "").isdigit() and i.get("alan") and i.get("sablon")):
+                sorunlar.append(f"{yer}: liste, alan, sablon gerekli")
             if t == "proje_degistir" and not (i.get("alan") and "yeni" in i):
                 sorunlar.append(f"{yer}: alan, yeni gerekli")
             if t == "sembol_ekle":
@@ -864,6 +873,30 @@ def _yerel_uygula(d: dict, calisma: Path, cikti: Path, adimlar: list, rev: dict,
     return sonuc
 
 
+def _acik_islemler(n: dict, v, plan_notlari: list[dict]) -> list[tuple[str, dict]]:
+    """Notun işlemleri (kimlik, işlem). alan_doldur, satır gruplarına düşen alan_degistir işlemlerine açılır; kaynak alanı
+    boş satırlar elle/ayrıca yapılacak iş olarak görünür kalır."""
+    from seemotor import opendata
+
+    ayrica = [i for m in plan_notlari for i in m.get("islemler") or [] if i.get("islem") == "alan_degistir"]
+    sonuc = []
+    for k, i in enumerate(n.get("islemler") or [], 1):
+        kimlik = f"{n.get('no')}.{k}"
+        if i.get("islem") != "alan_doldur":
+            sonuc.append((kimlik, i))
+            continue
+        try:
+            acik, bos = opendata.doldur(v, i, ayrica)
+        except opendata.OpenDataHatasi as e:
+            print(f"PLAN HATALI, düzelt ve yeniden çalıştır:\n- not #{n.get('no')} işlem {k} (alan_doldur): {e}")
+            sys.exit(2)
+        if bos:
+            acik.append({"islem": "elle", "aciklama_tr": f"Kaynak alanı boş olduğu için doldurulamadı ({len(bos)}): "
+                         f"{', '.join(bos)}. Bunlara değerlerini ayrıca alan_degistir ile ver."})
+        sonuc += [(f"{kimlik}.{m}", x) for m, x in enumerate(acik, 1)]
+    return sonuc
+
+
 def uygula(a) -> None:
     import pymupdf
 
@@ -883,6 +916,15 @@ def uygula(a) -> None:
         print("PLAN HATALI, düzelt ve yeniden çalıştır:\n- " + "\n- ".join(sorunlar))
         sys.exit(2)
     v = _veri(d)
+    for n in list(plan["notlar"]) + list(plan.get("revizeler") or []):
+        for k, i in enumerate(n.get("islemler") or [], 1):
+            hata = opendata.baslik_alani_hatasi(v, int(i.get("liste") or 0), str(i.get("alan") or "")) \
+                if i.get("islem") in ("alan_degistir", "alan_doldur") else ""
+            if hata:
+                sorunlar.append(f"not #{n.get('no')} işlem {k} ({i['islem']}): {hata}")
+    if sorunlar:
+        print("PLAN HATALI, düzelt ve yeniden çalıştır:\n- " + "\n- ".join(sorunlar))
+        sys.exit(2)
     cikti = Path(a.cikti) if a.cikti else calisma / "cikti"
     if cikti.exists():
         shutil.rmtree(cikti)
@@ -896,8 +938,8 @@ def uygula(a) -> None:
     od_adim: list[tuple[_Adim, int]] = []  # (adım, değişiklik sırası)
     adimlar: list[_Adim] = []
     for n in plan_notlari:
-        for k, i in enumerate(n.get("islemler") or [], 1):
-            ad = _Adim(f"{n.get('no')}.{k}", n.get("no"), i)
+        for kimlik, i in _acik_islemler(n, v, plan_notlari):
+            ad = _Adim(kimlik, n.get("no"), i)
             adimlar.append(ad)
             if ad.tur in ("alan_degistir", "proje_degistir"):
                 lid = int(i.get("liste") or 0) if ad.tur == "alan_degistir" else opendata.PROJE
@@ -925,10 +967,10 @@ def uygula(a) -> None:
         else:
             t = v.liste(dd.liste_id)
             yer = (f"{opendata.LISTELER.get(dd.liste_id, ('?',))[0]}: "
-                   + ", ".join(f"{(t.baslik(x) if t else x)}={y}" for x, y in dd.eslesme.items())
+                   + ", ".join(f"{(t.baslik(x) if t else x)}={_kisa(y, 50)}" for x, y in dd.eslesme.items())
                    + f" → {(t.baslik(dd.alan) if t else dd.alan)}")
         eski = sorted({_kisa(e, 40) for e in r.eskiler})
-        ad.metin = f"{yer}: \"{' / '.join(eski) or '?'}\" → \"{dd.yeni}\"" + (f" ({r.satir_sayisi} satır)" if r.satir_sayisi > 1 else "")
+        ad.metin = f"{yer}: \"{' / '.join(eski) or '?'}\" → \"{_tek(dd.yeni)}\"" + (f" ({r.satir_sayisi} satır)" if r.satir_sayisi > 1 else "")
         ad.durum = f"UYGULANAMAZ: {r.hata}" if r.hata else "Open Data dosyasında"
     rev_hatalari = [r.hata for r in sonuclar[len(degisiklikler):] if r.hata]
     od_dosyasi = None
@@ -970,7 +1012,7 @@ def uygula(a) -> None:
                 t = v.liste(r.d.liste_id)
                 if t is not None:
                     for satir in t.satirlar:
-                        if all(t.deger(satir, x).strip() == str(y).strip() for x, y in r.d.eslesme.items()):
+                        if opendata.eslesir(t, satir, r.d.eslesme):
                             k = t.deger(satir, "120042")
                             if k.isdigit() and 1 <= int(k) <= len(doc):
                                 ad.sayfa = ad.sayfa or int(k)
@@ -1370,13 +1412,39 @@ def gelistir(a) -> None:
 
 
 # ---- komut satırı -------------------------------------------------------------------------------------------
-def main(argv=None) -> None:
+def _gorunmeyen_masaustunde(a) -> int | None:
+    """SEE'yi süren komutlar ayrı, görünmeyen bir Windows masaüstünde yeniden başlatılır: SEE, açılış ve lisans pencereleri
+    kullanıcının ekranında hiç görünmez. None: gerekmiyor ya da olmuyor, iş burada yapılır (SEE penceresi gizlenerek).
+    Kullanıcının kendi açtığı bir SEE varsa ona bağlanılır; o da kullanıcının masaüstündedir."""
+    if sys.platform != "win32":
+        return None
+    from seeyerel import calistir, masaustu
+
+    if masaustu.gizli_mi():
+        return None
+    if a.komut == "hazirla":
+        see_ile = bool(a.sep) and not (a.listeler and a.pdf)
+    elif a.komut == "uygula" and not a.see_yok:
+        try:
+            see_ile = bool(json.loads((Path(a.calisma) / "durum.json").read_text(encoding="utf-8")).get("sep"))
+        except (OSError, ValueError):
+            see_ile = False
+    else:
+        see_ile = False
+    if not see_ile or calistir.hazir_mi() or calistir.ortam()["see_acik"]:
+        return None
+    return masaustu.calistir([sys.executable, "-u", str(Path(__file__).resolve()), *sys.argv[1:]])
+
+
+def main(argv=None, ayri_masaustu: bool = False) -> None:
     ana = argparse.ArgumentParser(prog="seerev", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     alt = ana.add_subparsers(dest="komut", required=True)
 
     h = alt.add_parser("hazirla", help="Open Data dışa aktarımını, PDF'i ve notları oku")
     h.add_argument("--sep", help="YEREL MOD: SEE projesi (.sep). SEE gizli açılır, listeler ve PDF kopyasından alınır; "
                                  "'uygula' planı SEE'de uygular")
+    h.add_argument("--bastan", action="store_true", help="projenin daha önce hazırlanmış revizyonu olsa da bu dosyadan "
+                                                         "baştan yap (kullanıcı onayladıysa)")
     h.add_argument("--listeler", help="SEE Open Data dışa aktarımı (.xls; tüm listeler). --sep verilince gerekmez")
     h.add_argument("--pdf", help="projenin SEE'den basılmış PDF'i (müşterinin notlu PDF'i de olur)")
     h.add_argument("--not", dest="not_", action="append", help="yazılı not (birden çok verilebilir; her satır bir not)")
@@ -1427,6 +1495,10 @@ def main(argv=None) -> None:
         p.add_argument("--gelisim", default=VARSAYILAN_GELISIM, help=f"skill geliştirme klasörü (varsayılan {VARSAYILAN_GELISIM})")
     a = ana.parse_args(argv)
     _kur(kurulum_komutu=a.komut == "ortam")
+    if ayri_masaustu:
+        kod = _gorunmeyen_masaustunde(a)
+        if kod is not None:
+            sys.exit(kod)
     {"ortam": ortam, "hazirla": hazirla, "sayfa": sayfa, "liste": liste, "tarif": tarif, "uygula": uygula, "ogren": ogren,
      "gelistir": gelistir}[a.komut](a)
 
@@ -1438,4 +1510,4 @@ if __name__ == "__main__":
         sys.stderr.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     except Exception:  # noqa: BLE001
         pass
-    main()
+    main(ayri_masaustu=True)

@@ -462,14 +462,14 @@ def olcek_kalibre(see: p.See, log=None) -> float:
 
 
 def bilgi_kutularini_kapat(see: p.See, once: set[int]) -> None:
-    """Sığdırma (41317) bazen "There are no elements placed beyond drawing dimensions." bilgi kutusu açar; açık kalırsa
-    SEE sonraki komutları bekletir. Yalnız tek düğmeli (OK) bilgi kutuları OK ile kapatılır."""
+    """Sığdırma (41317) bazen "There are no elements placed beyond drawing dimensions." bilgi kutusu açar (metni SEE'nin
+    diline göre değişir); açık kalırsa SEE sonraki komutları bekletir. Yalnız tek düğmeli (OK) bilgi kutuları kapatılır."""
     for h in see.diyaloglar():
         if h in once:
             continue
         dugmeler = [d.get("id") for d in p.denetimler(h) if d.get("id") not in (None, 65535)]
-        if dugmeler == [1] and "drawing dimensions" in (p.mesaj_kutusu_metni(h) or ""):
-            p.dugme(h, 1)
+        if dugmeler in ([1], [2]) and p.mesaj_kutusu_metni(h):
+            p.dugme(h, dugmeler[0])
             time.sleep(0.3)
 
 

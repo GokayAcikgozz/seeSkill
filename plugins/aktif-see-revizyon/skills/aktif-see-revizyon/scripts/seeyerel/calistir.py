@@ -142,7 +142,7 @@ def plani_uygula(sep: Path, hedef_sep: Path, hedef_pdf: Path, adimlar: list[dict
     from seemotor import katalog
 
     from . import motor as mt
-    from . import opendata
+    from . import listeler, opendata
 
     sep, hedef_sep, hedef_pdf = Path(sep).resolve(), Path(hedef_sep).resolve(), Path(hedef_pdf).resolve()
     calisma = Path(calisma).resolve()
@@ -150,6 +150,7 @@ def plani_uygula(sep: Path, hedef_sep: Path, hedef_pdf: Path, adimlar: list[dict
     hedef_sep.parent.mkdir(parents=True, exist_ok=True)
     sonuclar: dict[str, list[str]] = {}
     genel: list[list[str]] = []
+    degisen: list[tuple[str, str]] = []  # Open Data'da değişen (eski, yeni) açıklamalar
     m = _motor(calisma, log)
 
     def yaz(kimlik: str, r) -> None:
@@ -244,6 +245,7 @@ def plani_uygula(sep: Path, hedef_sep: Path, hedef_pdf: Path, adimlar: list[dict
                 if r.hata:
                     yaz(a["kimlik"], mt.Sonuc(mt.HATA, r.hata))
                 else:
+                    degisen += [(e, r.d.yeni) for e in r.eskiler]
                     eski = ", ".join(sorted({" ".join(e.split()) for e in r.eskiler})) or "boş"
                     yaz(a["kimlik"], mt.Sonuc(mt.UYGULANDI, f"{r.satir_sayisi} satır; eski: {eski}"))
         # 3) proje bilgisi (antet alanları)
@@ -277,6 +279,21 @@ def plani_uygula(sep: Path, hedef_sep: Path, hedef_pdf: Path, adimlar: list[dict
         except (mt.SeeHatasi, RuntimeError) as e:
             pdf = ""
             genel.append([mt.HATA, f"PDF basılamadı: {e}. Projeyi SEE'de açıp elle basın."])
+        if pdf:
+            try:
+                for tamam, aciklama in listeler.yenile(m, hedef_sep, Path(pdf), degisen, calisma, log):
+                    genel.append([mt.UYGULANDI if tamam else mt.UYARI, aciklama])
+                    log(f"  [{genel[-1][0]}] {aciklama}")
+                bildirilen = " ".join(x[1] for x in genel)
+                kalan = listeler.eski_sayfalar(Path(pdf), degisen, [s.tur for s in m.sayfalar])
+                kalan = {n: tur for n, tur in kalan.items() if f"“{tur}”" not in bildirilen}
+                if kalan:
+                    genel.append([mt.UYARI, listeler.eski_yazi_uyarisi(kalan)])
+                    log(f"  [{mt.UYARI}] {genel[-1][1]}")
+            except Exception as e:  # noqa: BLE001 — revizyon kaydedildi ve PDF basıldı; yalnız liste yenileme eksik kalır
+                genel.append([mt.UYARI, f"Liste sayfaları denetlenemedi ({e}). Malzeme Listesi eski açıklamaları gösteriyor "
+                                        f"olabilir: {listeler.ELLE}."])
+                log(f"  [{mt.UYARI}] {genel[-1][1]}")
         m.proje_kapat()
     finally:
         try:

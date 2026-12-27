@@ -26,6 +26,8 @@ VERI = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "AktifSkills"
 DURUM = VERI / "son-is.json"
 GELISIM = VERI / "gelisim"  # öğrenilen kurallar eklenti güncellense de kalır
 BEKLEME = 45.0
+SORU_KODU = 3  # seerev: iş başlamadı, önce kullanıcıya sorulacak
+ESKI_IS = 600.0  # sonucu bundan uzun süre önce verilmiş iş yeniden sorulursa eski olduğu söylenir (sn)
 EN_FAZLA_METIN = 60000
 EN_FAZLA_GORSEL = 4
 
@@ -37,6 +39,7 @@ class AracHatasi(Exception):
 # ---- iş durumu ----------------------------------------------------------------------------------------------
 _surec: subprocess.Popen | None = None
 _kilit = threading.Lock()
+_durum_kilidi = threading.Lock()
 
 
 def _durum() -> dict:
@@ -49,6 +52,14 @@ def _durum() -> dict:
 def _durum_yaz(d: dict) -> None:
     VERI.mkdir(parents=True, exist_ok=True)
     DURUM.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def _durum_ekle(basladi, **alanlar) -> None:
+    """Aynı işin kaydına alan ekler; bu sırada başka iş başladıysa dokunmaz."""
+    with _durum_kilidi:
+        d = _durum()
+        if d.get("basladi") == basladi:
+            _durum_yaz({**d, **alanlar})
 
 
 def _calisma() -> Path:
@@ -111,8 +122,7 @@ def _uzun(tur: str, calisma: Path, *argv: str) -> list[dict]:
 
 def _sonucu_yaz(surec: subprocess.Popen, d: dict) -> None:
     """Çıkış kodu dosyaya yazılır: sunucu yeniden başlasa da iş bitti mi, yarıda mı kesildi bilinir."""
-    d["kod"] = surec.wait()
-    _durum_yaz(d)
+    _durum_ekle(d.get("basladi"), kod=surec.wait())
 
 
 def is_durumu(_a: dict) -> list[dict]:
@@ -126,14 +136,23 @@ def is_durumu(_a: dict) -> list[dict]:
     if _calisiyor(d):
         gecen = int(time.time() - d.get("basladi", time.time()))
         son = "\n".join(metin.splitlines()[-12:])
-        return [_metin(f"SÜRÜYOR ({gecen} sn). SEE arka planda çalışıyor; see_is_durumu aracını yeniden çağır.\n\n{son}")]
+        return [_metin(f"SÜRÜYOR ({gecen} sn). Kullanıcıya bir şey sormadan see_is_durumu aracını hemen yeniden çağır.\n\n{son}")]
     kod = _surec.returncode if _surec is not None else d.get("kod")
     if kod is None:
         raise AracHatasi("İş yarıda kesildi (ChatGPT uygulaması kapanmış olabilir). Asıl proje değişmedi; aynı aracı yeniden "
                          "çalıştır.\n\n" + metin[-3000:])
+    if kod == SORU_KODU:
+        return [_metin(metin)]
+    onceki = d.get("verildi")
+    if not onceki:
+        _durum_ekle(d.get("basladi"), kod=kod, verildi=time.time())
     if kod:
         raise AracHatasi(metin or f"seerev çıkış kodu {kod}")
-    icerik = [_metin("BİTTİ.\n\n" + metin)]
+    bas = "BİTTİ."
+    if onceki and time.time() - onceki > ESKI_IS:
+        bas = (f"DİKKAT: bu sonuç ÖNCEKİ bir işin ({time.strftime('%d.%m.%Y %H:%M', time.localtime(d.get('basladi', onceki)))}). "
+               "Kullanıcının şimdiki isteğinin sonucu diye verme; yeni istek için see_hazirla ile başla.")
+    icerik = [_metin(bas + "\n\n" + metin)]
     if d["tur"] == "uygula":
         kontrol = Path(d["calisma"]) / "kontrol"
         yeni = sorted(kontrol.glob("yeni-s*.png")) or sorted(kontrol.glob("*.png"))
@@ -155,6 +174,14 @@ def _gorsel(yol: Path) -> dict:
     return {"type": "image", "data": base64.b64encode(yol.read_bytes()).decode("ascii"), "mimeType": tur}
 
 
+def _dosyalar():
+    if str(SKILL / "scripts") not in sys.path:
+        sys.path.insert(0, str(SKILL / "scripts"))
+    from seeyerel import dosyalar
+
+    return dosyalar
+
+
 def _dosya(yol: str, uzanti: str) -> Path:
     p = Path(str(yol).strip().strip('"'))
     if not p.is_absolute():
@@ -163,8 +190,13 @@ def _dosya(yol: str, uzanti: str) -> Path:
         adaylar = sorted(x for x in p.iterdir() if x.suffix.lower() == uzanti)
         if len(adaylar) == 1:
             return adaylar[0]
+        if len(adaylar) > 1 and uzanti == ".sep":
+            asil = _dosyalar().asil_proje(adaylar)  # kalanı aynı projenin sonraki revizyonları: hazirla kullanıcıya sordurur
+            if asil:
+                return asil
         raise AracHatasi(f"{p} bir klasör; içindeki {uzanti} dosyaları: "
-                         + (", ".join(x.name for x in adaylar) or "yok") + ". Hangisi olduğunu tam yolla ver.")
+                         + (", ".join(x.name for x in adaylar) or "yok") + ". Hangisinin revize edileceğini kullanıcıya sor, tam "
+                         "yolla ver; bulduğun dosyayı sonuç diye verme.")
     if p.suffix.lower() != uzanti or not p.is_file():
         raise AracHatasi(f"{uzanti} dosyası bulunamadı: {p}")
     return p
@@ -203,6 +235,8 @@ def hazirla(a: dict) -> list[dict]:
         argv += ["--pdf", str(_dosya(a["notlu_pdf"], ".pdf"))]
     for n in a.get("notlar") or []:
         argv.append("--not=" + " ".join(str(n).split()))
+    if a.get("bastan"):
+        argv.append("--bastan")
     for ad in ("kod", "tarih", "tasarlayan", "cizen", "kontrol", "onaylayan"):
         if a.get(ad):
             argv.append(f"--{ad}={a[ad]}")
@@ -290,6 +324,8 @@ ARACLAR = {
                     _sema({"proje": {**_M, "description": ".sep dosyasının (ya da içinde tek .sep olan klasörün) tam yolu"},
                            "notlar": {"type": "array", "items": _M, "description": "kullanıcının yazılı istekleri, her biri ayrı"},
                            "notlu_pdf": {**_M, "description": "müşterinin yorumlu PDF'inin tam yolu (varsa)"},
+                           "bastan": {**_B, "description": "projenin daha önce hazırlanmış revizyonu olsa da baştan yap; yalnız "
+                                                           "kullanıcı bunu istediyse ya da sorunca onayladıysa true"},
                            "kod": {**_M, "description": "yeni revizyon kodu (varsayılan: sıradaki)"},
                            "tarih": {**_M, "description": "GG.AA.YYYY (varsayılan: bugün)"},
                            "tasarlayan": _M, "cizen": _M, "kontrol": _M, "onaylayan": _M}, "proje")),
@@ -344,8 +380,11 @@ def isle(m: dict) -> None:
         _gonder({"id": kimlik, "result": {
             "protocolVersion": p.get("protocolVersion") or "2025-06-18", "capabilities": {"tools": {}},
             "serverInfo": {"name": "aktif-see", "version": "1"},
-            "instructions": "SEE Electrical .sep projelerini arka planda revize eder. Sıra: see_hazirla, see_is_durumu, "
-                            "see_not/see_sayfa/see_liste, see_tarif, see_uygula, see_is_durumu."}})
+            "instructions": "SEE Electrical .sep projelerini, SEE kullanıcının ekranında görünmeden revize eder. Sıra: see_hazirla, see_is_durumu, "
+                            "see_not/see_sayfa/see_liste, see_tarif, see_uygula, see_is_durumu. SEE her arayüz dilinde "
+                            "çalışır: SEE'nin dilini, kayıt defterini değiştirme; SEE'yi kendin başlatıp kapatma. Bilgisayarda "
+                            "bulduğun eski revizyon dosyasını isteğin sonucu diye verme: her istek see_hazirla ile "
+                            "başlar; önceki revizyon varsa araç kullanıcıya ne soracağını söyler."}})
     elif yontem == "ping":
         _gonder({"id": kimlik, "result": {}})
     elif yontem == "tools/list":

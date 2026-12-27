@@ -50,14 +50,23 @@ girer, çizim işlemleri işaretli PDF'e.
 `{"islem": "alan_degistir", "liste": 4010, "eslesme": {"160010": "-FC"}, "alan": "160030", "yeni": "..."}`
 - `liste`: 4001 sayfalar, 4010 bileşenler, 4020 klemensler, 4030 kablolar, 4031 kablo damarları, 4050/4052 PLC,
   4060 teller, 4070 sinyaller.
-- `eslesme`: satır(lar)ı bulan alan=değer çiftleri; değerleri `liste`/`sayfa` çıktısından **birebir** kopyala. Eşleşen
-  **tüm** satırlar değişir (bir bileşen birçok satırda olabilir: kontakları, sinyalin iki ucu; hepsi aynı değeri almalı,
-  bu doğru davranıştır). Tek satır istiyorsan ayırt edici alan ekle (ör. 120042 sayfa, 160400 klemens no, 182000/182001
-  tel uçları).
+- `eslesme`: satır(lar)ı bulan alan=değer çiftleri; değerleri `liste`/`sayfa` çıktısından **birebir** kopyala. Değerdeki
+  satır sonu listede " / " görünür, öyle yazılabilir. Eşleşen **tüm** satırlar değişir (bir bileşen birçok satırda
+  olabilir: kontakları, sinyalin iki ucu; hepsi aynı değeri almalı, bu doğru davranıştır). Tek satır istiyorsan ayırt
+  edici alan ekle (ör. 120042 sayfa, 160400 klemens no, 182000/182001 tel uçları).
 - `alan`: değişecek alanın kimliği; yalnız `tarif`te listelenen (içe aktarılabilen) alanlar. Sayfa alanları için eşleşme
   `{"$PageCounter": "<sayfa satırındaki değer>"}`.
 - Bileşen adını değiştirmek (`160010`) adı her yerde (kontaklar, çapraz referans) değiştirir.
 - İçe aktarılamayanlar: damar rengi/kesiti (4031'in 160220/160230), sayfa numarası/kitap no. Bunlar `elle`.
+
+**alan_doldur** — bir alanı listedeki **tüm** satırlarda, aynı satırın başka alanlarından doldurur (çeviri, toplu işler).
+`{"islem": "alan_doldur", "liste": 4010, "alan": "160030", "sablon": "{165170} /\n{165165}"}`
+- `sablon`: `{alan kimliği}` yerine o satırın değeri konur; aradaki yazı ve `\n` (alt satır) aynen yazılır. En az bir
+  `{...}` olmalı. `alan` içe aktarılabilen bir alan olmalı (`tarif`), kaynak alanlar listedeki herhangi bir sütun olabilir.
+- `eslesme` (isteğe bağlı): yalnız bu değerleri taşıyan satırlar (ör. `{"120042": "5"}` = 5. sayfa).
+- Kaynak alanlarından biri boş olan satır doldurulmaz, raporda adıyla yazılır: onlara `alan_degistir` ile değer ver.
+- Aynı alan için planda ayrıca `alan_degistir`i olan satırlara `alan_doldur` dokunmaz (istisnaları böyle yaz).
+- Raporda `1.2.1`, `1.2.2` ... diye değer gruplarına açılır.
 
 **proje_degistir** — proje bilgisi (antet) alanı: `{"islem": "proje_degistir", "alan": "100020", "yeni": "..."}`.
 Alanlar `liste --proje` ile görünür. Revizyon satırını bununla yazma (araç yazar).

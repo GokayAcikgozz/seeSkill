@@ -14,6 +14,8 @@ SEE V8R4'te deneyle öğrenilen kurallar (4-17 Ara 2026, Aktif AI Tool geliştir
 - "Project Information" sayfası da içe aktarılır: antetin revizyon satırları (Revizyon n No/Tarihi/... 102100+60*(n-1))
   ve proje alanları bu sayfadan yazılabilir (17 Ara 2026, örnek bir projenin kopyasında doğrulandı).
 - Damar düzeyindeki alanlar (damar rengi 160220, damar kesiti 160230) içe aktarılmaz.
+- Excel sayfa adları SEE'nin arayüz diline göre değişir (Türkçe SEE: "İç Veriler", "Proje Bilgileri" ...). Alan ve liste
+  kimlikleri değişmez: sayfalar ada göre değil "Internal Data"nın içeriğine göre bulunur, geri yazarken aynı ad kullanılır.
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Liste kimliği -> (Türkçe ad, Excel sayfası adı)
+# Liste kimliği -> (Türkçe ad, İngilizce SEE'deki Excel sayfası adı)
 LISTELER: dict[int, tuple[str, str]] = {
     4001: ("Sayfalar", "View, Documents"),
     4010: ("Bileşenler", "View, Components"),
@@ -98,12 +100,18 @@ class Veri:
     ic_veri: list[list[str]]  # "Internal Data" satırları
     proje_bilgisi: list[list[str]]  # "Project Information" satırları: [alanlar, başlıklar, değerler]
     tablolar: dict[str, Tablo] = field(default_factory=dict)  # sayfa adı -> Tablo
+    ic_sayfa: str = "Internal Data"  # bu iki sayfanın dosyadaki (SEE'nin arayüz dilindeki) adı
+    proje_sayfa: str = "Project Information"
 
     def liste(self, liste_id: int) -> Tablo | None:
         if liste_id not in LISTELER:
             return None
-        ad = LISTELER[liste_id][1]
-        return self.tablolar.get(ad) or self.tablolar.get(ad.replace("I O", "I/O"))
+        for r in self.ic_veri[1:]:
+            if len(r) > 3 and r[2].strip() == str(liste_id):
+                for sayfa, t in self.tablolar.items():
+                    if _ayni_sayfa(r[3], sayfa):
+                        return t
+        return self.tablolar.get(LISTELER[liste_id][1])
 
     def proje(self, alan: str) -> str:
         if len(self.proje_bilgisi) < 3 or alan not in self.proje_bilgisi[0]:
@@ -145,6 +153,31 @@ def _metin(v) -> str:
     return str(v)
 
 
+def tek_satir(s) -> str:
+    """Hücredeki satır sonları listelerde " / " diye gösterilir; eşleşme de bu yazımla yapılır."""
+    return re.sub(r"\s*[\r\n]+\s*", " / ", str(s or "")).strip()
+
+
+def eslesir(t: Tablo, satir: list[str], eslesme: dict[str, str]) -> bool:
+    return all(tek_satir(t.deger(satir, a)) == tek_satir(b) for a, b in eslesme.items())
+
+
+def _ayni_sayfa(ad: str, sayfa: str) -> bool:
+    """Internal Data'daki liste adı bu Excel sayfası mı. Excel'de yasak karakterleri SEE boşluk yapar ("PLC I/O" ->
+    "PLC I O"); Excel sayfa adı en çok 31 karakterdir."""
+    def sade(s: str) -> str:
+        return " ".join(re.sub(r"[\\/?*:\[\]]", " ", s).split()).casefold()
+
+    a, b = sade(ad), sade(sayfa)
+    return bool(a) and (a == b or (len(sayfa) >= 28 and a.startswith(b)))
+
+
+def _ic_veri_mi(satirlar: list[list[str]], sayfalar: list[str]) -> bool:
+    """"Internal Data" sayfası: ilk satırı [başlık, proje GUID'i, 1, proje bilgisi sayfasının adı] olan sayfa."""
+    r = satirlar[0] if satirlar else []
+    return len(r) > 3 and r[2].strip() == str(PROJE) and any(_ayni_sayfa(r[3], s) for s in sayfalar)
+
+
 def oku(dosya: Path) -> Veri:
     import xlrd
 
@@ -152,19 +185,18 @@ def oku(dosya: Path) -> Veri:
         kitap = xlrd.open_workbook(str(dosya))
     except Exception as e:  # noqa: BLE001
         raise OpenDataHatasi(f"{Path(dosya).name} okunamadı ({e}). SEE'nin Open Data dışa aktarımı (.xls) olmalı.") from e
-    v = Veri(Path(dosya), [], [])
-    for sh in kitap.sheets():
-        # Sayfa adlarında "/" Excel'de yasak: SEE "PLC I/O" listesini "PLC I O" diye yazar
-        satirlar = [[_metin(sh.cell_value(r, c)) for c in range(sh.ncols)] for r in range(sh.nrows)]
-        if sh.name == "Internal Data":
-            v.ic_veri = satirlar
-        elif sh.name == "Project Information":
-            v.proje_bilgisi = satirlar
-        elif len(satirlar) >= 2:
-            v.tablolar[sh.name] = Tablo(sh.name, satirlar[0], satirlar[1], satirlar[2:])
-    if not v.ic_veri or not v.ic_veri[0] or v.ic_veri[0][0] != "Project Identifier":
-        raise OpenDataHatasi(f"{Path(dosya).name} SEE Open Data dışa aktarımı değil ('Internal Data' sayfası yok). "
-                             "SEE'de Open Data > Export Database Lists To Excel ile dışa aktarılan .xls gerekir.")
+    sayfalar = {sh.name: [[_metin(sh.cell_value(r, c)) for c in range(sh.ncols)] for r in range(sh.nrows)]
+                for sh in kitap.sheets()}
+    ic = next((ad for ad, satirlar in sayfalar.items() if _ic_veri_mi(satirlar, list(sayfalar))), None)
+    if ic is None:
+        raise OpenDataHatasi(f"{Path(dosya).name} SEE Open Data dışa aktarımı değil ('Internal Data' / 'İç Veriler' sayfası "
+                             "yok). SEE'de Open Data > Export Database Lists To Excel (Veritabanı listelerini Excel'e Ver) "
+                             "ile dışa aktarılan .xls gerekir.")
+    pb = next(ad for ad in sayfalar if _ayni_sayfa(sayfalar[ic][0][3], ad))
+    v = Veri(Path(dosya), sayfalar[ic], sayfalar[pb], ic_sayfa=ic, proje_sayfa=pb)
+    for ad, satirlar in sayfalar.items():
+        if ad not in (ic, pb) and len(satirlar) >= 2:
+            v.tablolar[ad] = Tablo(ad, satirlar[0], satirlar[1], satirlar[2:])
     if len(v.proje_bilgisi) < 3:
         v.proje_bilgisi = (v.proje_bilgisi + [[], [], []])[:3]
     return v
@@ -190,6 +222,17 @@ class DegisiklikSonucu:
 
 def _ad(lid: int) -> str:
     return "Proje bilgisi" if lid == PROJE else LISTELER.get(lid, (str(lid),))[0]
+
+
+def baslik_alani_hatasi(v: Veri, liste_id: int, alan: str) -> str:
+    """Aktif şablonunda sayfa başlığı 120130 "Başlık"tır; 120100 "Page Description 01" da yazılabilir ama çizimde görünmez.
+    Boş döner: alan kullanılabilir."""
+    t = v.liste(liste_id) if (liste_id, alan) == (4001, "120100") else None
+    if t is None or "120100" not in t.alanlar or "120130" not in t.alanlar:
+        return ""
+    if any(t.deger(s, "120100").strip() for s in t.satirlar) or not any(t.deger(s, "120130").strip() for s in t.satirlar):
+        return ""
+    return "120100 bu projede kullanılmıyor (bütün sayfalarda boş); sayfa başlığı 120130 alanında"
 
 
 def degisiklikleri_hazirla(v: Veri, degisiklikler: list[Degisiklik]) \
@@ -227,6 +270,9 @@ def degisiklikleri_hazirla(v: Veri, degisiklikler: list[Degisiklik]) \
         if d.alan not in ICE_ALANLAR.get(d.liste_id, set()):
             r.hata = f"{t.sayfa}: '{t.baslik(d.alan)}' ({d.alan}) alanı Open Data ile içe aktarılamıyor"
             continue
+        r.hata = baslik_alani_hatasi(v, d.liste_id, d.alan)
+        if r.hata:
+            continue
         if not d.eslesme:
             r.hata = f"{t.sayfa}: eşleşme (eslesme) boş"
             continue
@@ -236,12 +282,12 @@ def degisiklikleri_hazirla(v: Veri, degisiklikler: list[Degisiklik]) \
             continue
         i = t.sutun(d.alan)
         for n, satir in enumerate(t.satirlar):
-            if all(t.deger(satir, a).strip() == str(b).strip() for a, b in d.eslesme.items()):
+            if eslesir(t, satir, d.eslesme):
                 hedef = degisen.setdefault(t.sayfa, {}).setdefault(n, list(satir))
                 while len(hedef) <= i:
                     hedef.append("")
                 r.eskiler.append(hedef[i])
-                hedef[i] = d.yeni
+                hedef[i] = re.sub(r"\r?\n", "\r\n", d.yeni)  # SEE satır sonunu böyle tutar
                 r.satir_sayisi += 1
         if not r.satir_sayisi:
             r.hata = f"{t.sayfa}: eşleşen satır yok ({', '.join(f'{t.baslik(a)}={b}' for a, b in d.eslesme.items())})"
@@ -254,6 +300,50 @@ def degisiklikleri_hazirla(v: Veri, degisiklikler: list[Degisiklik]) \
     if proje is not None and proje[:len(v.proje_bilgisi[2])] == v.proje_bilgisi[2]:
         proje = None
     return degisen, sonuclar, proje
+
+
+def doldur(v: Veri, islem: dict, ayrica: list[dict]) -> tuple[list[dict], list[str]]:
+    """alan_doldur: bir listenin alanını aynı satırdaki başka alanlardan doldurur (ör. görünen açıklama = İngilizce ve
+    Fransızca açıklama alanları). `sablon`daki {alan kimliği} yerine satırın değeri konur.
+    ayrica: plandaki alan_degistir işlemleri; aynı alan için onların değiştirdiği satırlara dokunulmaz.
+    Döner: (alan_degistir işlemleri, kaynak alanı boş olduğu için doldurulamayan satırların adları)."""
+    lid, alan, sablon = int(islem["liste"]), str(islem["alan"]), str(islem["sablon"])
+    t = v.liste(lid)
+    if t is None:
+        raise OpenDataHatasi(f"{_ad(lid)} listesi dışa aktarımda yok")
+    kaynak = list(dict.fromkeys(re.findall(r"\{([^{}]+)\}", sablon)))
+    suzgec = {str(a): str(b) for a, b in (islem.get("eslesme") or {}).items()}
+    yok = [a for a in (alan, *kaynak, *suzgec) if a not in t.alanlar]
+    if yok or not kaynak:
+        raise OpenDataHatasi(f"{t.sayfa}: " + (f"sütun yok: {', '.join(yok)}" if yok else "sablon'da {alan kimliği} yok"))
+    if alan not in ICE_ALANLAR.get(lid, set()):
+        raise OpenDataHatasi(f"{t.sayfa}: '{t.baslik(alan)}' ({alan}) alanı Open Data ile içe aktarılamıyor")
+    haric = [{str(a): str(b) for a, b in (i.get("eslesme") or {}).items()} for i in ayrica
+             if str(i.get("liste")) == str(lid) and str(i.get("alan")) == alan and i.get("eslesme")]
+    gruplar: dict[tuple[str, ...], list[list[str]]] = {}
+    ayrilan: set[tuple[str, ...]] = set()
+    bos: list[str] = []
+    for satir in t.satirlar:
+        if not eslesir(t, satir, suzgec):
+            continue
+        degerler = tuple(t.deger(satir, a) for a in kaynak)
+        if any(eslesir(t, satir, h) for h in haric):
+            ayrilan.add(degerler)
+        elif not all(x.strip() for x in degerler):
+            bos.append(tek_satir(t.deger(satir, "160010")) or tek_satir(satir[0]))
+        else:
+            gruplar.setdefault(degerler, []).append(satir)
+    islemler = []
+    for degerler, satirlar in gruplar.items():
+        yeni = re.sub(r"\{([^{}]+)\}", lambda m: degerler[kaynak.index(m.group(1))], sablon)
+        if all(tek_satir(t.deger(s, alan)) == tek_satir(yeni) for s in satirlar):
+            continue
+        ortak = {**suzgec, **dict(zip(kaynak, degerler))}
+        # aynı kaynak değerli bir satır plandaki başka işlemin ise satırlar bileşen adıyla ayrılır
+        adlar = dict.fromkeys(t.deger(s, "160010") for s in satirlar) if degerler in ayrilan else [None]
+        islemler += [{"islem": "alan_degistir", "liste": lid, "alan": alan, "yeni": yeni,
+                      "eslesme": {**ortak, **({"160010": ad} if ad is not None else {})}} for ad in adlar]
+    return islemler, list(dict.fromkeys(bos))
 
 
 def ice_aktarma_dosyasi_yaz(v: Veri, degisen: dict[str, dict[int, list[str]]], hedef: Path,
@@ -269,14 +359,16 @@ def ice_aktarma_dosyasi_yaz(v: Veri, degisen: dict[str, dict[int, list[str]]], h
             for c, deger in enumerate(satir):
                 sh.write(r, c, deger, metin_bicimi)
 
-    sayfalar = set(degisen) | {"Project Information"}
-    ic = [r for r in v.ic_veri if not (len(r) > 3 and r[3]) or r[0] == "Project Identifier"
-          or r[3].replace("/", " ") in sayfalar]
-    yaz(kitap.add_sheet("Internal Data"), ic)
+    # Sayfa adları dışa aktarımdakiyle aynı (SEE kendi arayüz dilindeki adları arar). İlk satır proje kimliğidir, hep kalır.
+    ic = v.ic_veri[:1] + [r for r in v.ic_veri[1:] if not (len(r) > 3 and r[3]) or any(_ayni_sayfa(r[3], s) for s in degisen)]
+    yaz(kitap.add_sheet(v.ic_sayfa), ic)
     pb = [list(v.proje_bilgisi[0]), list(v.proje_bilgisi[1]), list(proje if proje is not None else v.proje_bilgisi[2])]
-    yaz(kitap.add_sheet("Project Information"), pb)
-    for sayfa, satirlar in degisen.items():
-        t = v.tablolar[sayfa]
+    yaz(kitap.add_sheet(v.proje_sayfa), pb)
+    # SEE sayfaları adıyla değil SIRASIYLA eşleştirir: sıra Internal Data'dakiyle aynı değilse o liste sessizce atlanır
+    # (ölçüm, 27 Ara 2026: 4020, 4010, 4001 sırasında yalnız ortadaki 4010 uygulandı).
+    sira = [r[3] for r in ic[1:] if len(r) > 3]
+    for sayfa in sorted(degisen, key=lambda s: next((n for n, ad in enumerate(sira) if _ayni_sayfa(ad, s)), len(sira))):
+        t, satirlar = v.tablolar[sayfa], degisen[sayfa]
         yaz(kitap.add_sheet(sayfa), [t.alanlar, t.basliklar] + [satirlar[n] for n in sorted(satirlar)])
     hedef.parent.mkdir(parents=True, exist_ok=True)
     kitap.save(str(hedef))
