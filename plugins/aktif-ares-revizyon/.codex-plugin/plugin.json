@@ -1,0 +1,12 @@
+{
+  "name": "aktif-ares-revizyon",
+  "version": "2.0.0",
+  "description": "ARES (DWG/DXF) proje çizimlerini müşteri notlarına göre arka planda revize eder; ARES'i açmaz, fare kullanmaz.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Aktif ARES Revizyon",
+    "shortDescription": "ARES (DWG/DXF) proje çizimlerini müşteri notlarına göre arka planda revize eder; ARES'i açmaz, fare kullanmaz.",
+    "category": "Productivity"
+  }
+}

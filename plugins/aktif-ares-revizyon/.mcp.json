@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "aktif-ares": {
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "mcp\\baslat.cmd"
+      ],
+      "cwd": "."
+    }
+  }
+}
